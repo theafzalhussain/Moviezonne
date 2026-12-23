@@ -475,8 +475,7 @@ async function main() {
   await new Promise((r) => collector.listen(0, '127.0.0.1', r));
   const collectorPort = collector.address().port;
 
-  // moviezone.js hard-codes localhost:3001 as its dev API base, so the page has
-  // to be served from there. Reuse a dev server if one is already up.
+  // Reuse the app and its same-origin proxy when available.
   let ownServer = null;
   if (await portInUse(APP_PORT)) {
     console.log('\nReusing the dev server already listening on ' + APP_PORT + '.');

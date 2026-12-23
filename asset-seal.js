@@ -53,9 +53,9 @@ const ASSETS = ['moviezone.min.js', 'moviezone.min.css', 'tv-mode.min.js', 'tv-m
   'search-plus.js',
   /*  TV runtime performance, extracted from moviezone.js. Loaded deferred after
    *  the main bundle so pauseAutoSlide is already defined. */
-  'tv-perf.js',
-  'mz-pwa.js',
-  'collections-hub.js'];
+  'tv-perf.min.js',
+  'mz-pwa.min.js',
+  'collections-hub.min.js'];
 
 const html = fs.readFileSync('index.html', 'utf8');
 const sw = fs.readFileSync('sw.js', 'utf8');

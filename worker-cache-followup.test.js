@@ -65,8 +65,11 @@ function context() {
     check('fresh memo duplicates do not read or write edge cache', () => { assert.equal(reads.length, 0); assert.equal(writes.length, 0); });
     check('oldest part limits mixed plan freshness', () => assert.equal(w.planStoredAt([{ok:true,storedAt:old}, {ok:true,storedAt:old+1000}]), old));
     check('stale or unknown-age parts cannot create fresh plans', () => {
-      assert.ok(Date.now() - w.planStoredAt([{ok:true,storedAt:Date.now(),stale:true}]) >= 10800000);
-      assert.ok(Date.now() - w.planStoredAt([{ok:true}]) >= 10800000);
+      // Read the clock after assembly so a millisecond tick cannot shorten the observed age.
+      const stale = w.planStoredAt([{ok:true,storedAt:Date.now(),stale:true}]);
+      const unknown = w.planStoredAt([{ok:true}]);
+      assert.ok(Date.now() - stale >= 10800000);
+      assert.ok(Date.now() - unknown >= 10800000);
     });
     reset(); c = context();
     await w.refreshBatch([a], 'refresh-test', e, c.ctx, new Request('https://moviezonne.com/api/tmdb/batch/test'), w.subrequestBudget(e, 2));

@@ -193,7 +193,7 @@ html[data-mz-tv="true"] #navbar { transform: translateZ(0); }
    *    - value ko sirf badhne do (sticky max); resize pe reset hoti hai
    *  Grid ke rows stretch hote hain, to sabse tall card hi sahi estimate hai. */
   function sampleMax(selector, limit) {
-    const nodes = document.querySelectorAll(selector);
+    const nodes = document.getElementsByClassName(selector);
     let max = 0;
     for (let i = 0; i < nodes.length && i < limit; i++) {
       const h = nodes[i].getBoundingClientRect().height;
@@ -204,8 +204,8 @@ html[data-mz-tv="true"] #navbar { transform: translateZ(0); }
 
   function measureCards() {
     measureQueued = false;
-    const h = sampleMax('.movie-card', 12);
-    const u = sampleMax('.upcoming-card', 8);
+    const h = sampleMax('movie-card', 12);
+    const u = sampleMax('upcoming-card', 8);
     let grew = false;
     if (h > 40 && h > seenCardH) { seenCardH = h; grew = true; }
     if (u > 40 && u > seenUpcomingH) { seenUpcomingH = u; grew = true; }
@@ -248,6 +248,9 @@ html[data-mz-tv="true"] #navbar { transform: translateZ(0); }
   }
 
   function enforceCardBudget() {
+    // The numbered pager already replaces the grid. A second Load More
+    // control here would allow two competing navigation paths on small TVs.
+    if (typeof MZ_FEED_PAGED !== 'undefined' && MZ_FEED_PAGED) return;
     const grid = document.getElementById('movieGrid');
     const trigger = document.getElementById('infiniteScrollTrigger');
     const loadMoreBtn = document.getElementById('loadMoreMoviesBtn');
@@ -293,44 +296,20 @@ html[data-mz-tv="true"] #navbar { transform: translateZ(0); }
   function watchGrid() {
     const grid = document.getElementById('movieGrid');
     if (!grid || typeof MutationObserver !== 'function') return;
-    let queued = false;
-    new MutationObserver(() => {
-      if (queued) return;
-      queued = true;
-      requestAnimationFrame(() => {
-        queued = false;
-        scheduleMeasure();
-        enforceCardBudget();
-      });
-    }).observe(grid, { childList: true });
+    const upcoming = document.getElementById('upcomingGrid');
+    const changes = new MutationObserver(records => {
+      // Beyond the sample window, appends cannot change the measured rows.
+      if (!seenCardH || records.some(record =>
+        record.target === upcoming ? !seenUpcomingH :
+          record.removedNodes.length || grid.childElementCount - record.addedNodes.length < 12
+      )) scheduleMeasure();
+      enforceCardBudget();
+    });
+    changes.observe(grid, { childList: true });
+    if (upcoming) changes.observe(upcoming, { childList: true });
   }
 
-  /* ─────────────────────────────────────────────────────────────────────
-   * 5. Hero carousel: screen pe na ho to autoplay band.
-   *    Pehle ye har 5.5 second me full-screen backdrop swap karta rehta tha
-   *    chahe user bahut neeche grid dekh raha ho — TV pe scrolling ke dauraan
-   *    saaf stutter aata tha. pauseAutoSlide()/resumeAutoSlide() already
-   *    progress bar ko bhi handle karte hain, to sync nahi tootega.
-   *    (Ye optimization har device ke liye faydemand hai, sirf TV nahi.)
-   * ───────────────────────────────────────────────────────────────────── */
-  function pauseCarouselWhenHeroHidden() {
-    const hero = document.getElementById('hero');
-    if (!hero || typeof IntersectionObserver !== 'function') return;
-    if (typeof pauseAutoSlide !== 'function' || typeof resumeAutoSlide !== 'function') return;
-
-    new IntersectionObserver((entries) => {
-      const visible = entries[0] && entries[0].isIntersecting;
-      if (visible) {
-        if (!document.hidden) { try { resumeAutoSlide(); } catch (e) {} }
-      } else {
-        try { pauseAutoSlide(); } catch (e) {}
-      }
-    }, { threshold: 0.15 }).observe(hero);
-  }
-
-  /* ─────────────────────────────────────────────────────────────────────
-   * 6. Boot
-   * ───────────────────────────────────────────────────────────────────── */
+  // moviezone.js owns the hero's visibility and pointer holds on every device.
   let started = false;
   function start() {
     if (started || !onTV()) return;
@@ -344,17 +323,13 @@ html[data-mz-tv="true"] #navbar { transform: translateZ(0); }
     let resizeTimer = null;
     window.addEventListener('resize', () => {
       clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(scheduleMeasure, 250);
+      resizeTimer = setTimeout(() => {
+        seenCardH = seenUpcomingH = 0;
+        scheduleMeasure();
+      }, 250);
     }, { passive: true });
 
     console.log('[MovieZone TV] performance mode on — tier:', tvTier(), '| card budget:', tvCardBudget());
-  }
-
-  // Hero carousel optimization har device pe chalti hai.
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', pauseCarouselWhenHeroHidden, { once: true });
-  } else {
-    pauseCarouselWhenHeroHidden();
   }
 
   start();

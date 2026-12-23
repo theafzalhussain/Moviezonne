@@ -127,7 +127,7 @@ document.documentElement.style.colorScheme = 'dark';
 
 // Vercel par frontend + backend ek sath deploy ke liye relative path use karein:
 const LIVE_BACKEND_URL = '/api/tmdb';
-const BASE = isLocalhost ? 'http://localhost:3001/api/tmdb' : LIVE_BACKEND_URL;
+const BASE = LIVE_BACKEND_URL; // Preserve the host, port and protocol on LAN too.
 const IMG = 'https://image.tmdb.org/t/p/w342'; // Optimized: w500 is too heavy for thumbnails
 
 /*  ── TMDB IMAGE FALLBACK (same-origin /api/img) ────────────────────────────
@@ -750,20 +750,20 @@ let isSearchResultsMode = false;
 let renderMoviesRunId = 0;
 let renderMoviesTimer = null;
 
-// Universal main-thread yield. MessageChannel resolves before the browser has a
-// chance to repaint, so it is the cheapest available way to cede the thread to
-// input handlers and DOM writes between render chunks; setTimeout trails it by
-// a timer tick and is only the fallback for older engines.
+// Let input and rendering run between chunks, including on older TV browsers.
 function yieldToMain() {
-  return new Promise(resolve => {
-    if (typeof MessageChannel !== 'undefined') {
-      const mc = new MessageChannel();
-      mc.port1.onmessage = resolve;
-      mc.port2.postMessage(undefined);
-    } else {
-      setTimeout(resolve, 0);
-    }
-  });
+  if (typeof scheduler !== 'undefined' && typeof scheduler.yield === 'function') {
+    return scheduler.yield();
+  }
+  // Reuse the ports across all card batches on browsers without scheduler.yield.
+  if (typeof MessageChannel === 'undefined') return new Promise(resolve => setTimeout(resolve, 0));
+  if (!yieldToMain.channel) {
+    const channel = new MessageChannel();
+    const pending = [];
+    channel.port1.onmessage = () => pending.shift()();
+    yieldToMain.channel = resolve => { pending.push(resolve); channel.port2.postMessage(0); };
+  }
+  return new Promise(yieldToMain.channel);
 }
 
 // Run a queue of non-critical startup tasks only when the main thread is idle.
@@ -774,7 +774,9 @@ function scheduleIdleWork(tasks, timeout = 3000) {
   if ('requestIdleCallback' in window) {
     let i = 0;
     const runNext = (deadline) => {
-      while (i < tasks.length && deadline.timeRemaining() > 5) {
+      // A busy device may only deliver timed-out callbacks with zero idle time.
+      const first = i;
+      while (i < tasks.length && (deadline.timeRemaining() > 5 || (deadline.didTimeout && i === first))) {
         try { tasks[i](); } catch (e) {}
         i++;
       }
@@ -793,11 +795,70 @@ function scheduleIdleWork(tasks, timeout = 3000) {
  *  An explicit flag cannot be defeated by markup changes. */
 let isWatchlistMode = false;
 let currentModalMovie = null;
-let watchlist = JSON.parse(localStorage.getItem('mz_watchlist') || '[]');
+// Save the card fields only. Re-serializing full credits and video payloads
+// on every tap quickly fills the storage quota and stalls low-memory devices.
+let pendingWatchlistCard = null;
+let modalGeneration = 0;
+function watchlistCard(item, type) {
+  if (!item || !Number.isSafeInteger(Number(item.id)) || Number(item.id) < 1) return null;
+  const title = item.title || item.name;
+  if (typeof title !== 'string' || !title.trim()) return null;
+  const tv = (type || item.media_type || (item.name && !item.title ? 'tv' : 'movie')) === 'tv';
+  const text = value => typeof value === 'string' ? value : '';
+  return {
+    id: Number(item.id), media_type: tv ? 'tv' : 'movie',
+    [tv ? 'name' : 'title']: title,
+    [tv ? 'first_air_date' : 'release_date']: text(item.first_air_date || item.release_date),
+    poster_path: text(item.poster_path).replace(/["<>]/g, ''),
+    backdrop_path: text(item.backdrop_path), overview: text(item.overview),
+    original_language: text(item.original_language), vote_average: Number(item.vote_average) || 0,
+    vote_count: Number(item.vote_count) || 0, popularity: Number(item.popularity) || 0,
+    genre_ids: Array.isArray(item.genre_ids) ? item.genre_ids.slice(0, 8) :
+      (Array.isArray(item.genres) ? item.genres.map(g => g && g.id).slice(0, 8) : [])
+  };
+}
+function readWatchlist() {
+  try {
+    const items = JSON.parse(localStorage.getItem('mz_watchlist') || '[]');
+    return Array.isArray(items) ? items.map(item => watchlistCard(item)).filter(Boolean) : [];
+  } catch (_) { return []; }
+}
+let watchlist = readWatchlist();
+
+function saveWatchlist() {
+  const persist = () => {
+    if (watchlist.length) localStorage.setItem('mz_watchlist', JSON.stringify(watchlist));
+    else localStorage.removeItem('mz_watchlist');
+  };
+  try { persist(); return true; }
+  catch (err) {
+    if (err.name === 'QuotaExceededError') {
+      try {
+        if (_mzEvictCacheEntries(8)) { persist(); return true; }
+      } catch (_) {}
+    }
+    return false;
+  }
+}
+
+// TMDB uses separate id ranges for movies and series, with overlapping values.
+function watchlistIndex(id, type) {
+  return watchlist.findIndex(m => m.id === Number(id) && m.media_type === type);
+}
+function toggleWatchlistItem(item, type) {
+  const card = watchlistCard(item, type);
+  if (!card) return;
+  const idx = watchlistIndex(card.id, card.media_type);
+  if (idx >= 0) watchlist.splice(idx, 1);
+  else watchlist.push(card);
+  showToast(saveWatchlist() ? (idx >= 0 ? 'Removed from Watchlist' : 'Added to Watchlist')
+    : 'Storage unavailable. Watchlist updated for this tab only.');
+  if (isWatchlistMode) renderWatchlist();
+}
 let isFullViewMovies = false;
 let isFullViewUpcoming = false;
 let currentMoviePage = 1;
-let currentUpcomingPage = 1;
+let currentUpcomingPage = 0;
 let activeTrailerStopper = null; // Function to stop the currently playing trailer
 let allUpcoming = [];
 let lastFocusedElement = null; // TV remote focus memory
@@ -976,6 +1037,8 @@ function resetRestoredWatchSurface() {
 
   isPlayerFullscreen = false;
   currentModalMovie = null;
+  pendingWatchlistCard = null;
+  modalGeneration++;
   currentUpcomingMovie = null;
   // A restore/bfcache path also tears the player down — end and persist the
   // watch session here too, so progress is not lost when the surface is reset.
@@ -1096,8 +1159,10 @@ function _mzCacheStamp(key) {
 
 function _mzEvictCacheEntries(count) {
   const candidates = [];
-  for (let i = 0; i < localStorage.length; i++) {
-    const k = localStorage.key(i);
+  let store;
+  try { store = localStorage; } catch (_) { return 0; }
+  for (let i = 0; i < store.length; i++) {
+    const k = store.key(i);
     if (k && k.startsWith('mz_cache_')) candidates.push(k);
   }
   // Only pay for the sort when there is a real choice to make.
@@ -1146,21 +1211,27 @@ function _mzFlushCacheWrites(deadline) {
   const hasRoom = () => {
     if (!bounded || written === 0) return true;
     if (deadline.didTimeout) return written < MZ_FLUSH_RECORDS_ON_TIMEOUT;
-    return deadline.timeRemaining() > MZ_FLUSH_MIN_IDLE_MS;
+    return written < 6 && deadline.timeRemaining() > MZ_FLUSH_MIN_IDLE_MS;
   };
 
   for (const [cacheKey, data] of _mzCacheWriteQueue) {
     if (!hasRoom()) break;
     _mzCacheWriteQueue.delete(cacheKey);
     written++;
+    let payload;
     try {
-      localStorage.setItem(cacheKey, JSON.stringify({ timestamp: Date.now(), data }));
+      payload = JSON.stringify({ timestamp: Date.now(), data });
+      localStorage.setItem(cacheKey, payload);
     } catch (err) {
+      if (err.name !== 'QuotaExceededError' && err.code !== 22) {
+        _mzCacheWriteQueue.clear();
+        return;
+      }
       // Out of quota — free some room and abandon the rest of this batch
       // rather than throwing repeatedly for every remaining entry.
       if (!_mzEvictCacheEntries(30)) { _mzCacheWriteQueue.clear(); return; }
       try {
-        localStorage.setItem(cacheKey, JSON.stringify({ timestamp: Date.now(), data }));
+        localStorage.setItem(cacheKey, payload);
       } catch (e2) { _mzCacheWriteQueue.clear(); return; }
     }
   }
@@ -1271,6 +1342,7 @@ const MZ_FETCH_TOTAL_BUDGET_MS = 20000;
 // told apart from real failures. pagehide covers bfcache and normal unload.
 let _mzPageHiding = false;
 window.addEventListener('pagehide', () => { _mzPageHiding = true; });
+window.addEventListener('pageshow', () => { _mzPageHiding = false; });
 window.addEventListener('beforeunload', () => { _mzPageHiding = true; });
 
 // Monotonic count of requests that failed for network reasons. loadMovies reads
@@ -1354,36 +1426,42 @@ const MZ_RATE_WINDOW_MS = 10000;
 const _mzRateStamps = [];
 
 // How long to wait before another request may start, 0 if there is budget now.
-function _mzRateDelayMs() {
+// On a cold non-batched load, speculative work can consume the entire window.
+// Keep four starts available for a search or a detail click, within the same cap.
+function _mzRateDelayMs(background = false) {
+  const limit = background ? MZ_RATE_LIMIT - 4 : MZ_RATE_LIMIT;
   const now = Date.now();
   while (_mzRateStamps.length && now - _mzRateStamps[0] > MZ_RATE_WINDOW_MS) _mzRateStamps.shift();
-  if (_mzRateStamps.length < MZ_RATE_LIMIT) return 0;
+  if (_mzRateStamps.length < limit) return 0;
   return Math.max(0, MZ_RATE_WINDOW_MS - (now - _mzRateStamps[0])) + 10;
 }
 
 let _mzActiveFetches = 0;
 const _mzFetchQueue = [];
 
-async function _mzAcquireSlot() {
+async function _mzAcquireSlot(urlStr) {
+  const direct = /\/(?:search\/|(?:movie|tv)\/\d+(?:\?|$))/.test(urlStr);
   /*  Rate budget is waited for BEFORE taking a concurrency lane. Doing it the
    *  other way round would park a lane for seconds while it slept, which would
    *  throttle the other three for no reason.
    */
-  for (let guard = 0; guard < 20; guard++) {
-    const wait = _mzRateDelayMs();
+  for (;;) {
+    const wait = direct ? _mzRateDelayMs() : _mzRateDelayMs(true);
     if (!wait) break;
     if (_mzPageHiding) break;
     await _mzSleep(wait);
   }
   _mzRateStamps.push(Date.now());
 
-  // A runaway queue must never be able to wedge the app. If it ever grows past
-  // anything plausible, stop gating rather than blocking.
-  if (_mzActiveFetches < MZ_MAX_CONCURRENT_FETCHES || _mzFetchQueue.length > 80) {
+  // Even a large batch must never open more than eight simultaneous requests.
+  if (_mzActiveFetches < MZ_MAX_CONCURRENT_FETCHES) {
     _mzActiveFetches++;
     return;
   }
-  return new Promise(resolve => _mzFetchQueue.push(resolve));
+  return new Promise(resolve => {
+    if (direct) _mzFetchQueue.unshift(resolve);
+    else _mzFetchQueue.push(resolve);
+  });
 }
 
 function _mzReleaseSlot() {
@@ -1612,7 +1690,7 @@ function _mzForgetDeadTitle(id, type) {
 
   try {
     if (Array.isArray(watchlist)) {
-      const kept = watchlist.filter(e => Number(e && e.id) !== numId);
+      const kept = watchlist.filter(e => Number(e && e.id) !== numId || (type && e.media_type !== type));
       if (kept.length !== watchlist.length) {
         watchlist = kept;
         localStorage.setItem('mz_watchlist', JSON.stringify(watchlist));
@@ -1729,7 +1807,7 @@ function _mzReportFetchError(err, meta) {
 async function _mzFetchAttempt(urlStr, outerSignal, notAfter) {
   // Gate is acquired per attempt, so a retry queues behind current traffic
   // instead of jumping it.
-  await _mzAcquireSlot();
+  await _mzAcquireSlot(urlStr);
 
   const timeoutMs = notAfter ? Math.min(MZ_FETCH_TIMEOUT_MS, notAfter - Date.now()) : MZ_FETCH_TIMEOUT_MS;
   /*  A retry that queued until under a second of its budget was left is not
@@ -2404,7 +2482,6 @@ async function init() {
    *  are gone from moviezone.css too. */
 
   setupInfiniteScroll();
-  setupUpcomingInfiniteScroll();
   ensureTabPrefetch();
 }
 
@@ -2475,19 +2552,29 @@ function _mzStopUpcomingScroll() {
   if (trigger) trigger.style.display = 'none';
 }
 
+// Fetch another source page only after the user has seen its cached rows.
+// Stop automatic DOM growth after five screens. Further pages require a tap.
+const UPCOMING_CHUNK = 12;
+let upcomingBusy = false;
+let upcomingRetry = false;
+let upcomingRendered = 0;
 function setupUpcomingInfiniteScroll() {
     const trigger = document.getElementById('infiniteScrollTriggerUpcoming');
-    if (!trigger) return;
-    // Re-entrant safety: a second call must not leave a first observer running.
-    if (_mzUpcomingObserver) _mzUpcomingObserver.disconnect();
-
+    const button = document.getElementById('loadMoreUpcomingBtn');
+    const more = upcomingRendered < allUpcoming.length || currentUpcomingPage < MZ_UPCOMING_MAX_PAGES;
+    const auto = more && !upcomingRetry && trigger && typeof IntersectionObserver === 'function'
+      && upcomingRendered > 0 && upcomingRendered < UPCOMING_CHUNK * 5;
+    if (button) {
+      button.disabled = false;
+      button.textContent = upcomingRetry ? 'Retry Upcoming' : 'Load More Upcoming';
+      button.style.display = more && !auto ? 'inline-flex' : 'none';
+    }
+    if (!auto) { _mzStopUpcomingScroll(); return; }
+    if (_mzUpcomingObserver) return;
+    trigger.style.display = '';
     _mzUpcomingObserver = new IntersectionObserver((entries) => {
         const entry = entries[0];
-        if (!entry.isIntersecting || isLoadingMore) return;
-        if (currentUpcomingPage >= MZ_UPCOMING_MAX_PAGES) {
-            _mzStopUpcomingScroll();
-            return;
-        }
+        if (!entry.isIntersecting || upcomingBusy) return;
         loadUpcoming(true);
     }, {
         rootMargin: mzPrefetchRootMargin(400)
@@ -4072,9 +4159,7 @@ function latestAnimeWindowQuery(page) {
  *  one, which keeps the whole section at nine requests — and tmdbBatch() folds
  *  those into a single round-trip.
  *
- *  Built here, in one place, because loadUpcoming() and prefetchUpcomingPage()
- *  must send byte-identical params: tmdb() caches by full URL, so one reordered
- *  key would turn every prefetch into a wasted request.
+ *  Consume all available rows before requesting another page.
  */
 const UPCOMING_WINDOW_MONTHS = 3;
 
@@ -6243,6 +6328,53 @@ function buildCarousel() {
   const dotsFrag = document.createDocumentFragment();
   const thumbsFrag = document.createDocumentFragment();
 
+  // Match the CSS visibility of the thumbnail rail. Phones only need the dots.
+  const hiddenRail = window.matchMedia && window.matchMedia('(max-width: 768px), (max-height: 560px)');
+  function buildThumb(m, i, fragment) {
+    const heroTitle = m.title || m.name || '';
+    const thumb = document.createElement('div');
+    thumb.className = 'thumb' + (i === currentSlide ? ' active' : '');
+    thumb.tabIndex = 0;
+    thumb.title = heroTitle;
+    thumb.setAttribute('role', 'button');
+    thumb.setAttribute('aria-label', heroTitle);
+    /*  w185, not IMG (w342).
+     *  .thumb renders at min(58px, 5.02vh) wide — so w342 was roughly 6x the
+     *  pixels it displays on a 1x screen and still 2x on a 3x phone. Ten of these
+     *  load with the carousel, which put ~250 KB of thumbnail on the critical
+     *  path to show ~35 KB worth of image. w185 covers a 3x device exactly.
+     */
+    thumb.innerHTML = '<img src="https://image.tmdb.org/t/p/w185' + m.poster_path +
+      '" alt="" width="60" height="84" loading="lazy" decoding="async">';
+    const select = () => { goToSlide(i); resetAutoSlide(); };
+    thumb.addEventListener('click', select);
+    thumb.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(); }
+    });
+    fragment.appendChild(thumb);
+  }
+
+  // A resize can occur between idle batches. Only rebuild the mounted part
+  // of the current deck so later batches still append exactly once.
+  if (buildCarousel.detachRail) buildCarousel.detachRail();
+  if (hiddenRail) {
+    const syncRail = () => {
+      if (!isCurrentBuild()) return;
+      thumbs.innerHTML = '';
+      if (hiddenRail.matches) return;
+      const fragment = document.createDocumentFragment();
+      deck.slice(0, track.children.length).forEach((m, i) => buildThumb(m, i, fragment));
+      thumbs.appendChild(fragment);
+    };
+    if (hiddenRail.addEventListener) {
+      hiddenRail.addEventListener('change', syncRail);
+      buildCarousel.detachRail = () => hiddenRail.removeEventListener('change', syncRail);
+    } else if (hiddenRail.addListener) {
+      hiddenRail.addListener(syncRail);
+      buildCarousel.detachRail = () => hiddenRail.removeListener(syncRail);
+    }
+  }
+
   /*  Long tasks: building all ten slides in one pass is a single multi-second
    *  block on a phone, competing with the hero image decode. Only slide 0 is
    *  visible, so it is built inline and the rest are handed to the idle
@@ -6258,6 +6390,7 @@ function buildCarousel() {
       .map(id => GENRE_MAP[id] || 'Movie').join(' \u00B7 ');
     const slide = document.createElement('div');
     slide.className = 'carousel-slide' + (i === 0 ? ' active' : '');
+    if (i !== 0) slide.setAttribute('inert', '');
     /*  Editorial backdrop swap (see CAROUSEL_BACKDROP_OVERRIDES). Resolve the
      *  path here, at the single point the slide's image is chosen, so the
      *  override flows into the LCP <img>, the lazy data-bg, the localStorage LCP
@@ -6403,22 +6536,7 @@ function buildCarousel() {
     });
     dotsFrag.appendChild(dot);
  
-    const thumb = document.createElement('div');
-    thumb.className = 'thumb' + (i === 0 ? ' active' : '');
-    thumb.tabIndex = 0;
-    thumb.title = heroTitle;
-    thumb.setAttribute('role', 'button');
-    thumb.setAttribute('aria-label', heroTitle);
-    /*  w185, not IMG (w342).
-     *  .thumb renders at min(58px, 5.02vh) wide — so w342 was roughly 6x the
-     *  pixels it displays on a 1x screen and still 2x on a 3x phone. Ten of these
-     *  load with the carousel, which put ~250 KB of thumbnail on the critical
-     *  path to show ~35 KB worth of image. w185 covers a 3x device exactly.
-     */
-    thumb.innerHTML = '<img src="https://image.tmdb.org/t/p/w185' + m.poster_path +
-      '" alt="" width="60" height="84" loading="lazy" decoding="async">';
-    thumb.addEventListener('click', () => { goToSlide(i); resetAutoSlide(); });
-    thumbsFrag.appendChild(thumb);
+    if (!hiddenRail || !hiddenRail.matches) buildThumb(m, i, thumbsFrag);
   };
 
   //  Slide 0 is the LCP element and slide 1 is what the auto-slide timer shows
@@ -6604,15 +6722,21 @@ function ensureSlideBg(idx) {
  
 function goToSlide(n) {
   const slides = document.querySelectorAll('.carousel-slide');
-  const dots   = document.querySelectorAll('.dot');
-  const thumbs = document.querySelectorAll('.thumb');
+  const dots   = document.querySelectorAll('#carouselDots .dot');
+  const thumbs = document.querySelectorAll('#carouselThumbs .thumb');
   const len = slides.length;
   if (!len) return;
-  if (slides[currentSlide]) slides[currentSlide].classList.remove('active');
+  if (slides[currentSlide]) {
+    slides[currentSlide].classList.remove('active');
+    slides[currentSlide].setAttribute('inert', '');
+  }
   if (dots[currentSlide])   dots[currentSlide].classList.remove('active');
   if (thumbs[currentSlide]) thumbs[currentSlide].classList.remove('active');
   currentSlide = ((n % len) + len) % len;
-  if (slides[currentSlide]) slides[currentSlide].classList.add('active');
+  if (slides[currentSlide]) {
+    slides[currentSlide].classList.add('active');
+    slides[currentSlide].removeAttribute('inert');
+  }
   if (dots[currentSlide])   dots[currentSlide].classList.add('active');
   if (thumbs[currentSlide]) thumbs[currentSlide].classList.add('active');
   const t = document.getElementById('carouselTrack');
@@ -8352,7 +8476,7 @@ function _mzTabCat(el) {
 }
 
 function _mzPrefetchCategory(cat) {
-  if (!cat || _mzTabPrefetched.has(cat)) return;
+  if (mzLowTier || document.hidden || !cat || _mzTabPrefetched.has(cat)) return;
   if (_mzTabPrefetched.size >= MZ_TAB_PREFETCH_MAX) return;
   if (typeof isDataSaver === 'function' && isDataSaver()) return;
   // The tab being prefetched is already the one loading (a tap's click beat
@@ -8437,13 +8561,6 @@ function ensureTabPrefetch() {
     const tab = tabOf(event);
     if (tab) fire(tab);
   }, opts);
-}
- 
-function prefetchUpcomingPage(pageNum) {
-  /*  Same plan builder loadUpcoming() uses, so the params — and therefore the
-   *  cache keys — are byte-identical and this prefetch actually answers the next
-   *  "Load More" instead of warming a URL nobody asks for. */
-  tmdbBatch(upcomingPagePlan(pageNum));   // never rejects; fire and forget
 }
  
 // -- LOAD MOVIES
@@ -9480,6 +9597,7 @@ async function loadMovies(cat, isLoadMore = false) {
     currentMoviePage = 1;
     mzFeedPage = 1;
     mzFeedPoolExhausted = false;
+    renderMoviesRunId++;
     grid.innerHTML = Array(8).fill('<div class="skeleton skeleton-card"></div>').join('');
     allMovies = [];
   }
@@ -9662,13 +9780,16 @@ async function loadMovies(cat, isLoadMore = false) {
     renderFeedRetrying(cat, state.attempts, delay);
 
     clearTimeout(state.timer);
+    const retryCurrent = () => {
+      if (loadGeneration === _mzFeedLoadGeneration && loadPoolKey === _mzPoolKey(cat)) loadMovies(cat);
+    };
     if (navigator.onLine === false) {
       // Do not burn attempts against a link the OS already says is down. Come
       // back the instant it returns; that is faster than any timer would be.
       state.attempts--;
-      _mzWhenOnline(() => loadMovies(cat));
+      _mzWhenOnline(retryCurrent);
     } else {
-      state.timer = setTimeout(() => loadMovies(cat), delay);
+      state.timer = setTimeout(retryCurrent, delay);
     }
     return;
   }
@@ -9834,8 +9955,8 @@ async function loadMovies(cat, isLoadMore = false) {
       // the grid meanwhile, it must not be appended under those results.
       const headRun = renderMoviesRunId;
       const paintTail = () => { if (renderMoviesRunId === headRun && !isSearchResultsMode) renderMovies(tail, true); };
-      if ('requestIdleCallback' in window) requestIdleCallback(paintTail, { timeout: 1500 });
-      else setTimeout(paintTail, 300);
+      if ('requestIdleCallback' in window) requestIdleCallback(paintTail, { timeout: 180 });
+      else setTimeout(paintTail, 32);
     }
   }
   
@@ -9960,6 +10081,13 @@ function ensureGridDelegation(grid) {
   // Both hover and touch go through the dwell (MZ_PREFETCH_DWELL_MS), so a
   // pointer sweeping across the grid or a finger scrolling it costs nothing.
   if (!isMzTV()) {
+    grid.addEventListener('keydown', event => {
+      if (event.defaultPrevented || event.repeat || (event.key !== 'Enter' && event.key !== ' ')) return;
+      const card = event.target;
+      if (!card.matches('.movie-card[data-id]')) return;
+      event.preventDefault();
+      openModal(parseInt(card.dataset.id, 10), card.dataset.type, event);
+    });
     const opts = { passive: true };
     const arm = (event) => {
       const card = event.target.closest('.movie-card[data-id]');
@@ -10017,6 +10145,9 @@ function renderMovies(movies, append = false) {
   // pass is as accurate as one per card and skips Date.now() per card.
   const mzNow = Date.now();
 
+  // Only reveal-up cards use the scroll observer. The main grid is always visible.
+  // On light layouts the hover layer is hidden by CSS, so skip its nodes too.
+  const showHover = !document.documentElement.classList.contains('low-end-mode');
   function createMovieCardHTML(m, i) {
     const type   = m.media_type || (m.name && !m.title ? 'tv' : 'movie');
     const year   = (m.release_date || m.first_air_date || '').slice(0, 4);
@@ -10073,7 +10204,7 @@ function renderMovies(movies, append = false) {
       // data-id / data-type replace the per-card closures the delegated handlers
       // used to need. willChange and animationDelay ride along in the same parse
       // instead of costing two element.style writes each.
-      `<div class="movie-card" tabindex="0" data-id="${m.id}" data-type="${type}"` +
+      `<div class="movie-card" role="button" tabindex="0" data-id="${m.id}" data-type="${type}"` +
         ` style="will-change:auto;animation-delay:${((i % 24) * 0.04)}s">` +
         '<div class="card-poster">' +
           // A single w342 src made every device download the same bytes: ~2.6x the
@@ -10100,27 +10231,20 @@ function renderMovies(movies, append = false) {
           (isHot ? '<div class="card-hot">HOT</div>' : '') +
           freshBadge +
           (isDubbedLikely ? '<div class="card-dubbed">HINDI</div>' : '') +
-          '<div class="card-overlay"><button class="card-play-btn" tabindex="-1" aria-hidden="true">&#9654;</button></div>' +
+          (showHover ? '<div class="card-overlay"><button class="card-play-btn" tabindex="-1" aria-hidden="true">&#9654;</button></div>' : '') +
         '</div>' +
         cardInfoHTML(m.title || m.name, m.vote_average, year, m.original_language, genres) +
       '</div>'
       );
   }
 
-  function observeNewCards(startIndex) {
-    if (isMzTV()) return;
-    for (let n = startIndex; n < grid.children.length; n += 1) scrollObserver.observe(grid.children[n]);
-  }
-
   function appendChunk(startIndex, chunk) {
     const html = chunk.map((m, offset) => createMovieCardHTML(m, startIndex + offset)).join('');
-    const firstNew = grid.children.length;
     grid.insertAdjacentHTML('beforeend', html);
-    observeNewCards(firstNew);
   }
 
   async function renderChunked() {
-    const chunkSize = mzLowTier ? 2 : 6;
+    const chunkSize = mzLowTier ? 4 : 6;
     for (let index = 0; index < movies.length; index += chunkSize) {
       if (runId !== renderMoviesRunId) return;
       appendChunk(index, movies.slice(index, index + chunkSize));
@@ -10132,7 +10256,7 @@ function renderMovies(movies, append = false) {
     }
   }
 
-  if (movies.length <= 6) {
+  if (movies.length <= 8) {
     appendChunk(0, movies);
     return;
   }
@@ -10484,6 +10608,7 @@ document.addEventListener('keydown', (e) => {
 
 function filterCat(cat, e) {
   if (e) e.preventDefault();
+  clearSearchRequest();
   isSearchResultsMode = false;
   isWatchlistMode = false;
   const scrollTrigger = document.getElementById('infiniteScrollTrigger');
@@ -10668,8 +10793,8 @@ function renderCurrentFeedPage() {
   if (tail.length) {
     const headRun = renderMoviesRunId;
     const paintTail = () => { if (renderMoviesRunId === headRun && !isSearchResultsMode) renderMovies(tail, true); };
-    if ('requestIdleCallback' in window) requestIdleCallback(paintTail, { timeout: 1500 });
-    else setTimeout(paintTail, 300);
+    if ('requestIdleCallback' in window) requestIdleCallback(paintTail, { timeout: 180 });
+    else setTimeout(paintTail, 32);
   }
 
   /*  Record where the user now is, AFTER the paint so this never sits between a
@@ -10795,12 +10920,14 @@ window.goToFeedPage = goToFeedPage;
  *  wait on the network. Idle-scheduled, skipped on TV and under Data Saver, and
  *  a no-op for URLs tmdbBatch finds already cached. */
 function _mzMaybePrefetchNextFeedPage() {
-  if (isMzTV() || mzFeedPoolExhausted) return;
+  if (isMzTV() || mzLowTier || mzFeedPoolExhausted) return;
   if (typeof isDataSaver === 'function' && isDataSaver()) return;
   if (mzFeedPage < mzFeedTotalPages() - 1) return;
-  const cat = mzFeedPagerCategory || 'all';
-  const nextTmdbPage = currentMoviePage + 1;
-  const warm = () => prefetchMoviesPage(cat, nextTmdbPage);
+  const generation = _mzFeedLoadGeneration;
+  const warm = () => {
+    if (!document.hidden && generation === _mzFeedLoadGeneration)
+      prefetchMoviesPage(mzFeedPagerCategory || 'all', currentMoviePage + 1);
+  };
   if ('requestIdleCallback' in window) requestIdleCallback(warm, { timeout: 3000 });
   else setTimeout(warm, 600);
 }
@@ -10834,28 +10961,16 @@ function loadMoreMoviesAction() {
  
 // -- WATCHLIST LOGIC --
 function handleWatchlistToggle() {
-  if (!currentModalMovie) return;
-  const idx = watchlist.findIndex(m => m.id === currentModalMovie.id);
-  if (idx > -1) {
-    watchlist.splice(idx, 1);
-    showToast('Removed from Watchlist');
-  } else {
-    watchlist.push(currentModalMovie);
-    showToast('Added to Watchlist');
-  }
-  localStorage.setItem('mz_watchlist', JSON.stringify(watchlist));
-  updateModalWatchlistBtn(currentModalMovie.id);
-  
-  // Update UI immediately if user is viewing the Watchlist tab
-  const h = document.getElementById('sectionHeading');
-  if (h && h.textContent.includes('MY WATCHLIST')) {
-    renderMovies(watchlist);
-  }
+  const item = currentModalMovie || pendingWatchlistCard;
+  if (!item) return;
+  toggleWatchlistItem(item, item.media_type);
+  updateModalWatchlistBtn(item.id, item.media_type);
 }
-function updateModalWatchlistBtn(id) {
+function updateModalWatchlistBtn(id, type = 'movie') {
   const btn = document.getElementById('modalWatchlistBtn');
   if (!btn) return;
-  const isSaved = watchlist.some(m => m.id === id);
+  btn.disabled = !currentModalMovie && !pendingWatchlistCard;
+  const isSaved = watchlistIndex(id, type) >= 0;
   btn.innerHTML = isSaved 
     ? '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg><span>Saved</span>' 
     : '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg><span>Watchlist</span>';
@@ -10865,9 +10980,12 @@ function showWatchlist(e) {
   if (e) e.preventDefault();
   isSearchResultsMode = false;
   isWatchlistMode = true;
+  _mzFeedLoadGeneration++;
+  clearSearchRequest();
   hideAnimeFilterBar();
+  hideCartoonFilterBar();
+  hideOttFilterBar();
   setSectionNote('');
-  // No hideOttFilterBar() any more — the OTT chip bar no longer exists.
   // Nothing to page here, so take the sentinel out of the viewport entirely
   // rather than relying on the observer callback to bail.
   const scrollTrigger = document.getElementById('infiniteScrollTrigger');
@@ -10876,90 +10994,71 @@ function showWatchlist(e) {
   const tabs = document.querySelectorAll('.cat-tab');
   tabs.forEach(t => { if ((t.getAttribute('onclick')||'').includes('showWatchlist')) t.classList.add('active'); });
   syncCatGroupTriggers();
+  renderWatchlist();
+  const sec = document.getElementById('movies-section');
+  if (sec) sec.scrollIntoView({ behavior: isMzTVMode() ? 'auto' : 'smooth' });
+  const loadMoreBtn = document.getElementById('loadMoreMoviesBtn');
+  if (loadMoreBtn) loadMoreBtn.style.display = 'none';
+}
+function renderWatchlist() {
   const h = document.getElementById('sectionHeading');
   if (h) {
     h.innerHTML = 'MY WATCHLIST' + (watchlist.length > 0 ? ' <button onclick="clearWatchlist()" class="clear-watchlist-btn"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg> Clear All</button>' : '');
   }
-  const sec = document.getElementById('movies-section');
-  if (sec) sec.scrollIntoView({ behavior: isMzTVMode() ? 'auto' : 'smooth' });
   renderMovies(watchlist);
-  const loadMoreBtn = document.getElementById('loadMoreMoviesBtn');
-  if (loadMoreBtn) loadMoreBtn.style.display = 'none';
+  if (!watchlist.length) {
+    const grid = document.getElementById('movieGrid');
+    if (grid) grid.innerHTML = '<div class="no-results"><h3>Your watchlist is empty</h3><p>Open a title and choose Watchlist to save it here.</p></div>';
+  }
 }
-
 function clearWatchlist() {
   if (confirm('Are you sure you want to completely clear your watchlist?')) {
     watchlist = [];
-    localStorage.removeItem('mz_watchlist');
-    showToast('Watchlist cleared successfully');
-    renderMovies(watchlist);
-    const h = document.getElementById('sectionHeading');
-    if (h) h.innerHTML = 'MY WATCHLIST';
+    showToast(saveWatchlist() ? 'Watchlist cleared' : 'Storage unavailable. Cleared for this tab only.');
+    renderWatchlist();
   }
 }
- 
-// -- UPCOMING
+
 async function loadUpcoming(isLoadMore = false) {
   const grid = document.getElementById('upcomingGrid');
-  if (!grid) return;
-  
-  if (!isLoadMore) {
-    currentUpcomingPage = 1;
-    /*  CLS — the placeholder count and shape have to match what actually
-     *  renders below (allUpcoming.slice(0, 12)), because this section is
-     *  filled from an IntersectionObserver, i.e. exactly when it is on
-     *  screen. Four poster-shaped .skeleton-cards reserved roughly half the
-     *  height twelve 370px cards then needed, so the section grew under the
-     *  user and dragged the footer with it. */
-    grid.innerHTML = Array(12).fill('<div class="skeleton upcoming-skeleton" aria-hidden="true"></div>').join('');
-    allUpcoming = [];
-  } else {
-    /*  The ceiling, enforced here as well as in the observer: the observer is
-     *  not the only caller — the Load More button reaches this too — so putting
-     *  the guard only there would leave a second, unbounded way in. */
-    if (currentUpcomingPage >= MZ_UPCOMING_MAX_PAGES) {
-      _mzStopUpcomingScroll();
-      const capped = document.getElementById('loadMoreUpcomingBtn');
-      if (capped) capped.style.display = 'none';
-      return;
-    }
-    currentUpcomingPage++;
-    const btn = document.getElementById('loadMoreUpcomingBtn');
-    if (btn) btn.innerHTML = 'Loading...';
-  }
-
+  if (!grid || upcomingBusy || (!isLoadMore && upcomingRendered)) return;
+  upcomingBusy = true;
+  upcomingRetry = false;
+  const button = document.getElementById('loadMoreUpcomingBtn');
+  if (button) { button.disabled = true; button.textContent = 'Loading...'; }
   try {
-    /*  Every industry, one round-trip — see UPCOMING_SOURCES. This replaced two
-     *  English + two `region: IN` Hindi requests, which is why the section only
-     *  ever showed Hollywood. */
-    const res = await tmdbBatch(upcomingPagePlan(currentUpcomingPage));
-    let movies = [];
-    res.forEach(r => {
-      if (r.status === 'fulfilled' && r.value && r.value.results) movies = movies.concat(r.value.results);
-    });
-    
-    const realToday = new Date().toISOString().split('T')[0];
-    movies = movies.filter(m => m && m.poster_path && m.release_date && m.release_date >= realToday); // Removed backdrop requirement for upcoming
-    
-    const existingIds = new Set(allUpcoming.map(m => m.id));
-    let newMovies = movies.filter(m => { if(existingIds.has(m.id)) return false; existingIds.add(m.id); return true; });
-    newMovies.sort((a, b) => a.release_date.localeCompare(b.release_date));
-    /*  Chronological, but no single industry may take more than a few cards in
-     *  a row — otherwise the twelve cards on the first screen are still all
-     *  Hollywood simply because it releases something every week. */
-    newMovies = interleaveUpcomingByIndustry(newMovies);
-    
-    allUpcoming = allUpcoming.concat(newMovies);
- 
-    if (!isLoadMore) grid.innerHTML = '';
+    if (!isLoadMore) {
+      grid.innerHTML = Array(UPCOMING_CHUNK).fill('<div class="skeleton upcoming-skeleton" aria-hidden="true"></div>').join('');
+    }
+    if (upcomingRendered >= allUpcoming.length) {
+      const page = currentUpcomingPage + 1;
+      if (page > MZ_UPCOMING_MAX_PAGES) return;
+      const res = await tmdbBatch(upcomingPagePlan(page));
+      const movies = [];
+      for (const row of res) {
+        if (row.status === 'fulfilled' && Array.isArray(row.value?.results)) movies.push(...row.value.results);
+      }
+      if (!movies.length) throw new Error('Upcoming titles unavailable');
+      currentUpcomingPage = page;
+      const today = new Date().toISOString().slice(0, 10);
+      const seen = new Set(allUpcoming.map(m => m.id));
+      const rows = movies.filter(m => {
+        if (!m || !m.poster_path || !m.release_date || m.release_date < today || seen.has(m.id)) return false;
+        seen.add(m.id);
+        return true;
+      });
+      rows.sort((a, b) => a.release_date.localeCompare(b.release_date));
+      allUpcoming.push(...interleaveUpcomingByIndustry(rows));
+    }
+    if (!upcomingRendered) grid.innerHTML = '';
     const fragment = document.createDocumentFragment();
- 
-    const moviesToRender = isLoadMore ? newMovies : (isFullViewUpcoming ? allUpcoming : allUpcoming.slice(0, 12));
- 
+    const moviesToRender = allUpcoming.slice(upcomingRendered, upcomingRendered + UPCOMING_CHUNK);
+    const dateFormat = typeof Intl !== 'undefined' && Intl.DateTimeFormat
+      ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : null;
     moviesToRender.forEach((m, i) => {
       let dateStr = 'Coming Soon';
       if (m.release_date) {
-        try { dateStr = new Date(m.release_date).toLocaleDateString('en-IN', { day:'numeric', month:'short', year:'numeric' }); } catch(e){}
+        try { dateStr = dateFormat ? dateFormat.format(new Date(m.release_date)) : m.release_date; } catch(e){}
       }
       const posterImg = m.backdrop_path ? (isMzTV() ? 'https://image.tmdb.org/t/p/w780' : 'https://image.tmdb.org/t/p/w500') + m.backdrop_path : IMG + m.poster_path;
       const genres = (m.genre_ids||[]).slice(0,2).map(id => GENRE_MAP[id]).filter(Boolean);
@@ -10981,20 +11080,8 @@ async function loadUpcoming(isLoadMore = false) {
       const card = document.createElement('div');
       card.className = 'upcoming-card reveal-up';
       card.tabIndex = 0;
-      /*  PERF (TV / low-end): will-change promotes every card to its own
-       *  compositor layer and keeps it there for the life of the page — twelve
-       *  layers of poster-sized texture on a device with a few hundred MB of
-       *  graphics memory. On TV it buys literally nothing: tv-mode.css forces
-       *  .reveal-up to full opacity, so the animation this was hinting at never
-       *  runs (same reason the reveal observer is skipped below). The staggered
-       *  animationDelay is dead weight there for exactly the same reason.
-       *
-       *  Capable devices keep both — the stagger is part of how the section
-       *  looks, and the hint still helps the animation that actually plays. */
-      if (!isMzTV() && !mzLowTier) {
-        card.style.willChange = 'transform, opacity';
-        card.style.animationDelay = ((i % 12) * 0.08) + 's';
-      }
+      // Leave compositing decisions to the browser once the reveal finishes.
+      if (!isMzTV() && !mzLowTier) card.style.animationDelay = ((i % 12) * 0.08) + 's';
       card.innerHTML =
         '<div class="upcoming-poster">' +
           // PERF FIX: same eager->lazy fix as the movie grid (see renderMovies).
@@ -11019,28 +11106,19 @@ async function loadUpcoming(isLoadMore = false) {
       if (!isMzTV()) scrollObserver.observe(card);
     });
     grid.appendChild(fragment);
-    
-    const loadMoreBtn = document.getElementById('loadMoreUpcomingBtn');
-    if (loadMoreBtn) {
-      loadMoreBtn.style.display = 'none';
-      loadMoreBtn.innerHTML = 'Load More Upcoming';
-    }
-  } catch(e) { console.warn(e); }
- 
-  // Har load ke baad agle upcoming page ko chupke se fetch karke ready rakho
-  // — but not past the cap, where that page will never be requested. At idle,
-  // not on a fixed 800 ms timer, so it never lands on top of the render it
-  // follows; and never under Data Saver.
-  if (!isMzTV() && currentUpcomingPage < MZ_UPCOMING_MAX_PAGES
-      && !(typeof isDataSaver === 'function' && isDataSaver())) {
-    const nextUpcomingPage = currentUpcomingPage + 1;
-    const warmUpcoming = () => prefetchUpcomingPage(nextUpcomingPage);
-    if ('requestIdleCallback' in window) requestIdleCallback(warmUpcoming, { timeout: 3000 });
-    else setTimeout(warmUpcoming, 800);
+    upcomingRendered += moviesToRender.length;
+    if (!moviesToRender.length) _mzStopUpcomingScroll();
+    if (!upcomingRendered) grid.innerHTML = '<div class="no-results">No upcoming titles right now.</div>';
+  } catch (error) {
+    upcomingRetry = true;
+    if (!upcomingRendered) grid.innerHTML = '<div class="no-results">Upcoming titles are temporarily unavailable.</div>';
+    console.warn(error);
+  } finally {
+    upcomingBusy = false;
+    setupUpcomingInfiniteScroll();
   }
 }
 
-// ── UPCOMING MOVIE DETAIL PAGE (Premium Info Modal) ──
 let currentUpcomingMovie = null;
 let upcomingTrailerKey = null;
 
@@ -11288,22 +11366,14 @@ function playUpcomingTrailer() {
 
 function handleUpcomingWatchlist() {
   if (!currentUpcomingMovie) return;
-  const idx = watchlist.findIndex(m => m.id === currentUpcomingMovie.id);
-  if (idx > -1) {
-    watchlist.splice(idx, 1);
-    showToast('Removed from Watchlist');
-  } else {
-    watchlist.push(currentUpcomingMovie);
-    showToast('Added to Watchlist');
-  }
-  localStorage.setItem('mz_watchlist', JSON.stringify(watchlist));
+  toggleWatchlistItem(currentUpcomingMovie, 'movie');
   updateUpcomingWatchlistBtn(currentUpcomingMovie.id);
 }
 
 function updateUpcomingWatchlistBtn(id) {
   const btn = document.getElementById('udWatchlistBtn');
   if (!btn) return;
-  const isSaved = watchlist.some(m => m.id === id);
+  const isSaved = watchlistIndex(id, 'movie') >= 0;
   btn.innerHTML = isSaved 
     ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg> Saved!'
     : '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg> Add to Watchlist';
@@ -11344,6 +11414,12 @@ let searchRequestId = 0;
 let searchActiveIndex = -1;
 let searchLastScrollY = 0;
 const intelligentSearchCache = new Map();
+function cacheSearchResult(key, value) {
+  intelligentSearchCache.delete(key);
+  intelligentSearchCache.set(key, { savedAt: Date.now(), value });
+  const max = mzLowTier || isMzTV() ? 12 : 32;
+  if (intelligentSearchCache.size > max) intelligentSearchCache.delete(intelligentSearchCache.keys().next().value);
+}
 const searchInput = document.getElementById('searchInput');
 const searchEngineApi = () => window.MovieZoneSearch || null;
 
@@ -11722,7 +11798,9 @@ async function intelligentMovieSearch(query, limit = 20, signal = null) {
   const plus = await mzSearchPlus();
   // TMDB does no typo correction ("housful" -> 0 results), so the corrected
   // spelling is searched alongside what was typed and both are ranked.
+  if (signal && signal.aborted) return { results: [], correction: null };
   const fixedRaw = plus ? await plus.correct(query).catch(() => '') : '';
+  if (signal && signal.aborted) return { results: [], correction: null };
 
   try {
     const runQ = q => tmdb('/search/multi', { ...baseParams, query: q }).then(r => r.results || []);
@@ -11734,6 +11812,7 @@ async function intelligentMovieSearch(query, limit = 20, signal = null) {
     return { results: [], correction: null };
   }
 
+  if (signal && signal.aborted) return { results: [], correction: null };
   const directMedia = [];
   const directPeople = [];
   searchResults.forEach(item => {
@@ -11746,7 +11825,7 @@ async function intelligentMovieSearch(query, limit = 20, signal = null) {
   if (!engine) {
     const fallback = directMedia.slice(0, limit);
     const value = { results: fallback, correction: null };
-    intelligentSearchCache.set(cacheKey, { savedAt: Date.now(), value });
+    cacheSearchResult(cacheKey, value);
     return value;
   }
 
@@ -11775,7 +11854,7 @@ async function intelligentMovieSearch(query, limit = 20, signal = null) {
   });
   const person = personFound ? bestPerson : null;
   const value = { results: ranked.slice(0, limit), correction, fixed, person };
-  intelligentSearchCache.set(cacheKey, { savedAt: Date.now(), value });
+  cacheSearchResult(cacheKey, value);
   return value;
 }
 
@@ -11916,6 +11995,8 @@ async function searchAndDisplay(query) {
   if (!grid) return;
   const signal = beginSearchRequest();
   isSearchResultsMode = true;
+  isWatchlistMode = false;
+  renderMoviesRunId++;
   // Any feed load still in flight is now stale: it must not repaint or append
   // to the grid underneath the search results.
   _mzFeedLoadGeneration++;
@@ -11943,6 +12024,7 @@ async function searchAndDisplay(query) {
 
   try {
     const search = await intelligentMovieSearch(query, 40, signal);
+    if (signal && signal.aborted) return;
     let movies = search.results.filter(item => item.poster_path && item.media_type !== 'person');
     // Only the searched title and its official franchise (every Housefull,
     // every Ben 10); off-topic matches and fan uploads are dropped.
@@ -12033,7 +12115,7 @@ function closeDropdown() {
  *  Deep links (#watch-movie-123 with a cold feed) find nothing and fall back
  *  to the placeholder, which is why the placeholder is kept.
  */
-function findSeededTitleData(id) {
+function findSeededTitleData(id, type) {
   const numericId = Number(id);
   if (!numericId) return null;
   const pools = [
@@ -12044,7 +12126,7 @@ function findSeededTitleData(id) {
   ];
   for (const pool of pools) {
     if (!Array.isArray(pool)) continue;
-    const hit = pool.find(m => m && Number(m.id) === numericId);
+    const hit = pool.find(m => m && Number(m.id) === numericId && (!type || mediaTypeOf(m) === type));
     if (hit && (hit.title || hit.name)) return hit;
   }
   return null;
@@ -12250,6 +12332,10 @@ function mzYieldToPaint() {
   // Create premium mobile panel
   const panel = document.createElement('div');
   panel.id = 'mzMobilePanel';
+  panel.setAttribute('role', 'dialog');
+  panel.setAttribute('aria-modal', 'true');
+  panel.setAttribute('aria-label', 'Navigation');
+  panel.setAttribute('inert', '');
   /*  The header reuses .nav-logo-mark verbatim — the same gold medallion element
       the navbar uses — so the panel cannot drift out of step with the bar's brand
       lockup when one of the two is restyled. */
@@ -12279,12 +12365,16 @@ function mzYieldToPaint() {
   `;
   document.body.appendChild(panel);
 
+  const closeButton = panel.querySelector('.mz-mp-close');
+  const lastLink = panel.querySelector('.mz-mp-link:last-child');
   function openPanel() {
+    panel.removeAttribute('inert');
     panel.classList.add('open');
     hamburgerBtn.classList.add('open');
     if (mobileNavOverlay) mobileNavOverlay.classList.add('open');
     document.body.style.overflow = 'hidden';
     hamburgerBtn.setAttribute('aria-expanded', 'true');
+    closeButton.focus({ preventScroll: true });
   }
 
   function closePanel() {
@@ -12293,6 +12383,8 @@ function mzYieldToPaint() {
     if (mobileNavOverlay) mobileNavOverlay.classList.remove('open');
     document.body.style.overflow = '';
     hamburgerBtn.setAttribute('aria-expanded', 'false');
+    if (panel.contains(document.activeElement)) hamburgerBtn.focus({ preventScroll: true });
+    panel.setAttribute('inert', '');
   }
 
   hamburgerBtn.addEventListener('click', () => {
@@ -12300,7 +12392,14 @@ function mzYieldToPaint() {
     else openPanel();
   });
 
-  panel.querySelector('.mz-mp-close').addEventListener('click', closePanel);
+  closeButton.addEventListener('click', closePanel);
+  panel.addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || !lastLink) return;
+    if (e.shiftKey ? e.target === closeButton : e.target === lastLink) {
+      e.preventDefault();
+      (e.shiftKey ? lastLink : closeButton).focus();
+    }
+  });
   if (mobileNavOverlay) mobileNavOverlay.addEventListener('click', closePanel);
 
   // Escape closes it, same as every other overlay in the app.
@@ -12357,7 +12456,7 @@ function mzYieldToPaint() {
     ['Home', 'Home', '<path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>'],
     ['Web Series', 'Series', '<rect x="3" y="5" width="18" height="12" rx="2"/><path d="M8 21h8M12 17v4"/>'],
     ['Upcoming', 'Upcoming', '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>'],
-    ['Watchlist', 'My List', '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>']
+    ['Watchlist', 'Watchlist', '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>']
   ];
   const find = (label) => Array.from(ul.querySelectorAll('a')).find((a) => a.textContent.trim() === label);
   const bar = document.createElement('nav');
@@ -12449,7 +12548,26 @@ function mzYieldToPaint() {
     if (event.key === 'Escape' && isOpen()) closeField();
   });
 
-  const syncSearchToViewport = () => { if (!phone.matches) closeField(); };
+  // Keep the results above the on-screen keyboard, which can shrink the
+  // visual viewport without changing CSS viewport units. Scope writes to the panel.
+  const viewport = window.visualViewport;
+  const dropdown = document.getElementById('searchDropdown');
+  if (viewport && dropdown && field && !isMzTV()) {
+    const fitResults = mzRafThrottle(() => {
+      if (document.activeElement !== field || !window.matchMedia('(max-width: 1024px)').matches) {
+        dropdown.style.removeProperty('--search-height');
+        return;
+      }
+      dropdown.style.setProperty('--search-height', Math.floor(viewport.height) + 'px');
+    });
+    viewport.addEventListener('resize', fitResults, { passive: true });
+    field.addEventListener('focus', fitResults);
+    field.addEventListener('blur', fitResults);
+  }
+  const syncSearchToViewport = () => {
+    if (!phone.matches) closeField();
+    else if (field && document.activeElement === field) openField();
+  };
   if (typeof phone.addEventListener === 'function') phone.addEventListener('change', syncSearchToViewport);
   else if (typeof phone.addListener === 'function') phone.addListener(syncSearchToViewport);
   window.addEventListener('orientationchange', syncSearchToViewport, { passive: true });
@@ -12589,6 +12707,8 @@ function mzYieldToPaint() {
     }
 
     e.preventDefault();
+    const token = document.getElementById('navSearchToggle');
+    if (token && token.offsetWidth) token.click();
     input.focus();
     input.select();
   });
@@ -12636,6 +12756,10 @@ function goHome(e) {
   }
   isFullViewMovies = false;
   isFullViewUpcoming = false;
+  clearSearchRequest();
+  isWatchlistMode = false;
+  hideCartoonFilterBar();
+  hideOttFilterBar();
   isSearchResultsMode = false;
   hideAnimeFilterBar();
   setSectionNote('');
@@ -12652,21 +12776,15 @@ function goHome(e) {
   if (sep) sep.style.display = 'block';
   
   const h = document.getElementById('sectionHeading');
-  if (isWatchlistMode) {
-    // Stay on the watchlist and keep paging disabled for it.
-    if (scrollTrigger) scrollTrigger.style.display = 'none';
-    renderMovies(watchlist);
-  } else {
-    // Same reason as loadMoreMoviesAction: a platform feed has no .cat-tab to
-    // read back, so the category comes from the loader's own state.
-    loadMovies(currentFeedCategory());
-  }
-  loadUpcoming();
-  
+  if (h) h.textContent = CAT_HEADINGS.all;
+  document.querySelectorAll('.cat-tab').forEach(tab => tab.classList.toggle('active', _mzTabCat(tab) === 'all'));
+  syncCatGroupTriggers();
+  loadMovies('all');
+  // Upcoming is already lazy-loaded by its observer. Preserve those cards on Home.
+  if (isHash && !allUpcoming.length) loadUpcoming();
+
   const loadMoreBtnMovies = document.getElementById('loadMoreMoviesBtn');
   if (loadMoreBtnMovies) loadMoreBtnMovies.style.display = 'none';
-  const loadMoreBtnUpcoming = document.getElementById('loadMoreUpcomingBtn');
-  if (loadMoreBtnUpcoming) loadMoreBtnUpcoming.style.display = 'none';
   
   if (!isHash) window.scrollTo({ top: 0, behavior: isMzTVMode() ? 'auto' : 'smooth' });
 }
@@ -12683,9 +12801,9 @@ function goHome(e) {
  *  were paid on EVERY production page load, in the same 1.5-6 s window as the
  *  feed tail, the carousel drain and the cache flush, and on a TV WebKit without
  *  requestIdleCallback they ran back to back right after the bundle. The WebGL
- *  renderer hint below is kept, but it now runs only on a dev host or with
+ *  renderer hint below is kept, but it now runs only with
  *  ?mzdebug in the URL: a WebGL context is GPU-process start-up on most devices. */
-const _mzDiagnostics = isLocalhost || /[?&]mzdebug(?:[=&]|$)/.test(window.location.search || '');
+const _mzDiagnostics = /[?&]mzdebug(?:[=&]|$)/.test(window.location.search || '');
 
 // -- BOT DETECTION (WebGL Renderer Check) --
 (function detectBot() {
@@ -12745,17 +12863,6 @@ const _mzDiagnostics = isLocalhost || /[?&]mzdebug(?:[=&]|$)/.test(window.locati
 // -- MEMORY & CRASH PREVENTION SYSTEM --
 // Prevents lag/crash on TV, old phones, and low-RAM devices
 (function memoryGuard() {
-  // 1. Limit maximum cards in DOM (recycle old ones)
-  const MAX_CARDS_MOBILE = 30;
-  const MAX_CARDS_TV = 24;
-  const MAX_CARDS_DESKTOP = 80;
-  
-  const getMaxCards = () => {
-    if (isMzTVMode()) return MAX_CARDS_TV;
-    if (isMobile || isLowEnd) return MAX_CARDS_MOBILE;
-    return MAX_CARDS_DESKTOP;
-  };
-  
   /*  ══════════════════════════════════════════════════════════════════════
    *  CACHE HOUSEKEEPING  —  the caps have to be bigger than one page load
    *  ══════════════════════════════════════════════════════════════════════
@@ -12775,7 +12882,7 @@ const _mzDiagnostics = isLocalhost || /[?&]mzdebug(?:[=&]|$)/.test(window.locati
    *  and still stay clear of the ~5 MB localStorage quota; the quota-overflow
    *  path in _mzFlushCacheWrites remains the real backstop.
    */
-  const MZ_MEM_CACHE_MAX = (isMobile || isLowEnd) ? 150 : 320;
+  const MZ_MEM_CACHE_MAX = (isMobile || isLowEnd || isMzTV()) ? 150 : 320;
   const MZ_LS_CACHE_MAX = 120;
 
   // 2. Periodic garbage collection hint

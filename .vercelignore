@@ -22,3 +22,12 @@
 
 # TV performance baseline, only read by tv-perf-check.js
 perf-baseline.json
+
+# Local profiles, build output and scratch assets
+.wrangler/
+.wrangler-dryrun/
+.mz-app-build-*/
+*.tmp/
+*.tmp.*
+tmp-*
+debug.log

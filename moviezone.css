@@ -11700,7 +11700,8 @@ html[data-mz-tv="true"] .cat-group-menu {
 .low-end-mode .click-spark { display: none !important; }
 .low-end-mode .movie-card::before, .low-end-mode .movie-card::after { display: none !important; }
 .low-end-mode .slide-gradient {
-  background: linear-gradient(to top, rgba(3,3,10,0.98) 0%, transparent 50%) !important;
+  /* Low-end mode drops the image brightness filter. Keep text legible on light posters. */
+  background: linear-gradient(to top, rgba(3,3,10,.98), rgba(3,3,10,.77) 30%, rgba(3,3,10,.56) 63%, rgba(3,3,10,.06)) !important;
 }
 
 /*  ── NAVBAR WITHOUT BACKDROP-FILTER ────────────────────────────────────────
@@ -12758,3 +12759,78 @@ html[data-mz-tv="true"] .cat-group-menu {
 [data-mz-tv="true"] .top10-arrow { width: 48px; height: 48px; }
 /* Phones: no clear (x) in the search field; the keyboard has delete and the mic needs the corner. */
 @media (max-width:768px){.mz-search-clear.visible{display:none}}
+
+/* Touch controls, including the tablet layout used after rotating a phone. */
+@media (max-width: 1024px) {
+  #navbar {
+    --nav-ctl: 44px;
+    margin-top: max(6px, env(safe-area-inset-top, 0px));
+    padding-left: max(.45rem, env(safe-area-inset-left, 0px));
+    padding-right: max(.45rem, env(safe-area-inset-right, 0px));
+  }
+  #navbar .nav-search input {
+    height: 44px;
+    font-size: 16px;
+  }
+  #navbar .mz-mic { width: 42px; height: 42px; right: 1px; }
+  .search-results-dropdown {
+    max-height: min(300px, calc(var(--search-height, 100vh) - 88px - env(safe-area-inset-top, 0px)));
+    overscroll-behavior: contain;
+  }
+  .modal-close {
+    min-height: 44px;
+    top: max(.8rem, env(safe-area-inset-top, 0px));
+    left: max(.8rem, env(safe-area-inset-left, 0px));
+  }
+  .modal-actions > button, .mz-pager-btn, .mz-tab { min-height: 44px; }
+  .cat-tab, .cat-group-trigger { min-height: 40px; }
+  #hero { margin-top: calc(70px + env(safe-area-inset-top, 0px)); }
+  .slide-content {
+    left: max(5%, env(safe-area-inset-left, 0px));
+    right: max(5%, env(safe-area-inset-right, 0px));
+  }
+  .slide-title, .modal-title { overflow-wrap: anywhere; }
+  .slide-actions button, .movie-card, .mz-tab, .cat-tab { touch-action: manipulation; }
+}
+@media (max-width: 768px) {
+  .nav-search .search-results-dropdown { top: 68px; }
+  #navbar .nav-search.has-mic input { padding-right: 44px; }
+  #navbar .nav-search, #navbar.mz-msearch-open .nav-search {
+    transition: opacity .15s ease;
+  }
+  .mz-tabbar {
+    padding-left: max(.4rem,env(safe-area-inset-left,0px));
+    padding-right: max(.4rem,env(safe-area-inset-right,0px));
+  }
+  .mz-tab { font-size: .7rem; }
+}
+@media (min-width: 560px) and (max-width: 768px) {
+  .movie-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .upcoming-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1024px) and (max-height: 480px) {
+  #hero {
+    height: calc(100vh - 88px);
+    height: calc(100svh - 88px);
+    min-height: 190px;
+  }
+  .slide-content { bottom: 30px; }
+  .slide-badge, .slide-desc { display: none; }
+  .slide-meta { margin-bottom: .6rem; }
+  .slide-title, .slide-title.slide-title--long, .slide-title.slide-title--xlong {
+    font-size: clamp(1.45rem, 8svh, 2rem);
+    line-height: 1;
+    margin-bottom: .5rem;
+  }
+  .carousel-nav { bottom: 6px; }
+}
+@media (max-width: 768px) and (max-height: 480px) {
+  #hero {
+    height: calc(100vh - 128px);
+    height: calc(100svh - 128px - env(safe-area-inset-bottom, 0px));
+  }
+}
+@media (max-width: 768px) and (min-height: 561px) and (max-height: 640px) {
+  #hero { min-height: 0; height: calc(100svh - 134px - env(safe-area-inset-bottom, 0px)); }
+  .slide-desc { -webkit-line-clamp: 2; line-clamp: 2; }
+}

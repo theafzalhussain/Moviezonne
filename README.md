@@ -2,7 +2,7 @@
 
 A performance-focused movie and TV discovery platform built on the TMDB API, shipped as an installable Progressive Web App with a dedicated TV interface, server-side SEO rendering, push notifications, and an automated performance and correctness test suite.
 
-**🔗 Live Demo:** https://moviezonne.dev
+**🔗 Live Demo:** https://moviezone.dev
 
 ---
 
@@ -310,11 +310,11 @@ cp .env.example .env
 ```
 
 ```env
-TMDB_API_KEY=your_tmdb_api_key
+TMDB_TOKEN=your_tmdb_v4_read_access_token
 MONGODB_URI=your_mongodb_connection_string
 VAPID_PUBLIC_KEY=your_vapid_public_key
 VAPID_PRIVATE_KEY=your_vapid_private_key
-PORT=3000
+PORT=3001
 ```
 
 ### Running Locally
@@ -323,7 +323,7 @@ PORT=3000
 npm run dev
 ```
 
-Open `http://localhost:3000`.
+Open `http://localhost:3001`.
 
 ### Building Assets
 

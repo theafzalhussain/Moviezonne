@@ -34,14 +34,14 @@ const BROWSER_NEEDS = [
    *  stylesheet it needs — so an .assetsignore rule that swallowed either would
    *  leave the Cinematic Universe row as bare skeletons in production. */
   'universes.css', 'universes-rail.js',
-  'providers.css',
+  'providers.css', 'search-plus.js', 'search-vocab.json',
   /*  The watch page's Download sheet, injected by moviezone.js on the first
    *  approach to the Download button. Excluding it leaves that button showing a
    *  "could not load" toast instead of the server list. */
   'downloads.js',
-  'tv-perf.js',
-  'mz-pwa.js',
-  'collections-hub.js',
+  'tv-perf.min.js',
+  'mz-pwa.min.js',
+  'collections-hub.min.js',
   'mz-extras.js',
   'robots.txt', 'sitemap.xml', 'llms.txt',
   'moviezone-logo.webp', 'moviezone-logo.png',
@@ -63,6 +63,7 @@ const MUST_NOT_SHIP = [
   'server.js', 'seo-ssr.js', 'worker.js', 'worker-push.mjs', 'instrument.js', 'datadogRUM-init.js',
   'package.json', 'package-lock.json', 'wrangler.jsonc',
   'scripts/build-sitemap-cache.js', 'scripts/app-source.cjs', 'scripts/build-app.cjs',
+  'tv-perf.js', 'collections-hub.js', 'mz-pwa.js',
   'moviezone-player.js', '.mz-app-build-interrupted/moviezone.min.js'
 ];
 

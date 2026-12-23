@@ -79,6 +79,11 @@
     /* Phones: sit above the bottom tab bar (and the iOS home indicator). */
     '@media (max-width:768px){.mz-wa-fab{right:16px;bottom:calc(78px + env(safe-area-inset-bottom,0px));height:52px;min-width:52px}',
     '.mz-wa-ico{width:52px;height:52px}.mz-wa-ico svg{width:24px;height:24px;fill:#25D366}}',
+    '.mz-wa-fab.is-inline{position:static;z-index:auto;width:fit-content;height:44px;grid-column:1/-1;justify-self:center}',
+    '.footer-brand .mz-wa-fab.is-inline{margin-top:12px}',
+    '.mz-wa-fab.is-inline .mz-wa-ico{width:42px;height:42px}',
+    '.mz-wa-fab.is-inline svg{fill:#25D366;width:21px;height:21px}',
+    '.mz-wa-fab.is-inline .mz-wa-label{max-width:none;padding-right:16px;font-size:13px}',
     '@media (prefers-reduced-motion:reduce){.mz-wa-fab,.mz-wa-label,.mz-wa-ico svg{transition:none}}',
 
     /* ── Voice search: mic button inside the search box ── */
@@ -306,7 +311,11 @@
     a.addEventListener('pointerdown', refresh);
     a.addEventListener('focus', refresh);
     a.addEventListener('click', refresh);
-    document.body.appendChild(a);
+    // Keep phone content unobstructed. Share the home link in the footer,
+    // and place title sharing with the actions while a detail view is open.
+    var compact = window.matchMedia('(max-width: 1024px)');
+    var footer = document.querySelector('.footer-brand');
+    var actions = document.querySelector('#modalBox .modal-actions');
 
     /*  An open category dropdown also hides it. On a small phone (360x640) the
      *  panel reaches down into the corner this button sits in, and no z-index on
@@ -318,6 +327,13 @@
      *  closes. */
     function menuOpen() { return !!document.querySelector('.cat-group.is-open'); }
     function sync() {
+      var inDetails = overlay && overlay.classList.contains('open');
+      var host = inDetails ? actions : (compact.matches ? footer : null);
+      host = host || document.body;
+      if (a.parentNode !== host) {
+        a.classList.toggle('is-inline', host !== document.body);
+        host.appendChild(a);
+      }
       var hide = playerRunning() || menuOpen();
       a.classList.toggle('is-hidden', hide);
       // Hidden means hidden for every input, not just the pointer: a
@@ -329,6 +345,8 @@
     var overlay = document.getElementById('modal-overlay');
     var embed = document.getElementById('videoEmbed');
     var strip = document.getElementById('catTabs');
+    if (compact.addEventListener) compact.addEventListener('change', sync);
+    else if (compact.addListener) compact.addListener(sync);
     if (typeof MutationObserver === 'function') {
       var mo = new MutationObserver(sync);
       if (overlay) mo.observe(overlay, { attributes: true, attributeFilter: ['class'] });

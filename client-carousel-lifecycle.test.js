@@ -61,6 +61,34 @@ for (const nativeIdle of [true, false]) test('rebuild discards old deferred slid
   assert.equal(els.carouselThumbs.children.length, 10);
   assert(els.carouselTrack.children.every(el => !el.innerHTML.includes('Title 10')), 'only current deck remains');
 });
+test('hidden thumbnails follow rotation, idle batches and deck replacement', () => {
+  const {ctx, els, idle, deck, drain} = setup();
+  const listeners = new Set();
+  const media = {
+    matches: true,
+    addEventListener(_, fn) { listeners.add(fn); },
+    removeEventListener(_, fn) { listeners.delete(fn); }
+  };
+  ctx.window.matchMedia = () => media;
+  const rotate = hidden => { media.matches = hidden; listeners.forEach(fn => fn()); };
+  ctx.carouselMovies = deck(100); ctx.buildCarousel();
+  assert.equal(els.carouselThumbs.children.length, 0);
+  rotate(false);
+  assert.equal(els.carouselThumbs.children.length, 2);
+  drain(idle);
+  assert.equal(els.carouselThumbs.children.length, 10);
+  rotate(true);
+  assert.equal(els.carouselThumbs.children.length, 0);
+  ctx.carouselMovies = deck(200); ctx.buildCarousel(); drain(idle);
+  assert.equal(listeners.size, 1);
+  assert.equal(els.carouselThumbs.children.length, 0);
+  assert.equal(els.carouselDots.children.length, 10);
+  ctx.currentSlide = 3;
+  rotate(false);
+  assert.equal(els.carouselThumbs.children.length, 10);
+  assert.equal(els.carouselThumbs.children[3].className, 'thumb active');
+  assert.equal(els.carouselThumbs.children[3].title, 'Title 203');
+});
 test('detached hero load cannot warm the replacement deck', () => {
   const {ctx, idle, images, calls, deck, drain} = setup();
   ctx.carouselMovies = deck(100); ctx.buildCarousel(); const oldHero = images[0];

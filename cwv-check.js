@@ -59,21 +59,8 @@ function closeBrowserAndRemoveProfile(proc, dir) {
 const HARNESS = 'cwv.browser.test.html';
 const RESULT_TIMEOUT_MS = 90000;
 
-/*  moviezone.js treats localhost/127.0.0.1 as dev and hard-codes
- *  BASE = 'http://localhost:3001/api/tmdb'. The page therefore has to be served
- *  from exactly that port or every TMDB fetch in the frame fails with
- *  "Failed to fetch" and every content assertion becomes a false negative.
- *
- *  Port 3001 is also where `npm run dev` lives, so this script reuses a dev
- *  server if one is already listening instead of fighting it for the port.
- *  Results come back over a separate collector on a random port, which keeps the
- *  measurement independent of whether the page server is ours.
- *
- *  MZ_CWV_PAGE_PORT overrides the page port. That exists to measure a second
- *  checkout (e.g. a git worktree at an older commit) side by side: the page is
- *  served from the other port while /api/tmdb still resolves to whatever is on
- *  3001, which is fine because the API is not what is being compared.
- */
+// The app and proxy share an origin. Reuse the dev server or choose a
+// different port for a second checkout with MZ_CWV_PAGE_PORT.
 const APP_PORT = Number(process.env.MZ_CWV_PAGE_PORT) || 3001;
 
 const BROWSER_CANDIDATES = [

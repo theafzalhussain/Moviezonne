@@ -332,7 +332,7 @@ function readFile(name) {
 }
 
 const indexHtml = readFile('index.html');
-const moviezoneJs = readFile('moviezone.js');
+const moviezoneJs = require('./scripts/app-source.cjs').readAppSource();
 const tvModeCss = readFile('tv-mode.css');
 const swJs = readFile('sw.js');
 
@@ -359,7 +359,8 @@ check('moviezone.js no longer hard-codes isMzTV to false', !/const isMzTV = \(\)
 check('isMzTVMode() follows isMzTV()', /function isMzTVMode\(\)\s*\{[\s\S]{0,320}?return isMzTV\(\);/.test(moviezoneJs));
 check('the strict launch guard is a separate, documented switch',
   /function isMzTVStrictActivation\(\)/.test(moviezoneJs));
-check('moviezone.js hands the Back key to tv-mode.js', /if \(isMzTV\(\)\) return;/.test(moviezoneJs));
+check('the Back handler defers to tv-mode.js before handling the overlay',
+  /if \(!isBackKey\) return;\s*(?:\/\/[^\n]*\s*)?if \(isMzTV\(\)\) return;\s*const overlay/.test(moviezoneJs));
 check('moviezone.js registers its TV callbacks', /window\.MovieZoneTV\.configure\(/.test(moviezoneJs));
 
 // Every callback moviezone.js registers must be one tv-mode.js actually calls.

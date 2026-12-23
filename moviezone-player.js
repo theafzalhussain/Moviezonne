@@ -25,7 +25,12 @@ async function openModal(id, type = 'movie', activationEvent) {
   const metaEl = document.getElementById('modalMeta');
   const embedEl = document.getElementById('videoEmbed');
   
-  const seeded = findSeededTitleData(id);
+  // The card is already on screen. Allow saving it even if the detail API is slow.
+  const generation = ++modalGeneration;
+  const seeded = findSeededTitleData(id, type);
+  currentModalMovie = null;
+  pendingWatchlistCard = watchlistCard(seeded, type);
+  updateModalWatchlistBtn(id, type);
   if (titleEl) titleEl.textContent = (seeded && (seeded.title || seeded.name)) || 'Loading...';
   if (descEl) descEl.textContent = (seeded && seeded.overview) || 'Fetching high-speed servers...';
   if (metaEl) metaEl.innerHTML = modalMetaSkeleton();
@@ -57,6 +62,7 @@ async function openModal(id, type = 'movie', activationEvent) {
   // preparation for a click that has not happened yet, so hand the frame back
   // before starting it. Ordering is unchanged, only the paint boundary moved.
   await mzYieldToPaint();
+  if (generation !== modalGeneration) return;
 
   // ⚡ SPEED: provider handshake details aane se pehle shuru kar do.
   //
@@ -85,6 +91,7 @@ async function openModal(id, type = 'movie', activationEvent) {
      *  mzYieldToPaint() above committed the frame first — worth knowing before
      *  anything is moved back above that boundary. */
     const details = await tmdb('/'+type+'/'+id, detailParams('videos,credits'));
+    if (generation !== modalGeneration) return;
 
     /*  TMDB has no record for this id — confirmed 404, already logged silently by
      *  tmdb(). Every field below would be undefined, which left the modal sitting
@@ -102,8 +109,16 @@ async function openModal(id, type = 'movie', activationEvent) {
       return;
     }
 
+    if (!details || !details.id) {
+      if (descEl && !seeded) descEl.textContent = 'Title details are unavailable. Please try again.';
+      if (embedEl) embedEl.innerHTML = '';
+      showToast('Details are temporarily unavailable. Please try again.');
+      return;
+    }
     details.media_type = type;
     currentModalMovie = details;
+    pendingWatchlistCard = null;
+    updateModalWatchlistBtn(id, type);
     const bgEl = document.getElementById('modalBg');
     const imgPath = details.backdrop_path || details.poster_path;
 
@@ -654,6 +669,7 @@ async function openModal(id, type = 'movie', activationEvent) {
             if (rail) rail.innerHTML = '<span class="ep-tile ep-tile--skel"></span>'.repeat(4);
             try {
               const sData = await tmdb('/tv/'+id+'/season/'+seasonNum, { language: 'en-US' });
+              if (generation !== modalGeneration || Number(sInput.value) !== Number(seasonNum)) return;
               episodes = sData.episodes || [];
               eInput.innerHTML = episodes.map(ep => `<option value="${ep.episode_number}">Ep ${ep.episode_number} · ${escapeHTML(ep.name || '')}</option>`).join('');
               if (countEl) countEl.textContent = episodes.length ? episodes.length + (episodes.length === 1 ? ' episode' : ' episodes') : '';
@@ -693,7 +709,6 @@ async function openModal(id, type = 'movie', activationEvent) {
       }
     }
     
-    updateModalWatchlistBtn(id);
  
     // Page khulte hi chupke se background me related movies nikal lo
     loadRelatedMovies(id, type);
@@ -701,6 +716,7 @@ async function openModal(id, type = 'movie', activationEvent) {
     // TV ke liye Auto-Focus on Play button
     if (isMzTV()) {
       setTimeout(() => {
+        if (generation !== modalGeneration) return;
         const playBtn = document.querySelector('.play-big') || document.querySelector('.premium-play-btn');
         if (playBtn) playBtn.focus();
       }, 300);
@@ -744,6 +760,8 @@ function closeModal(fromPopstate) {
   }
   isPlayerFullscreen = false;
   currentModalMovie = null;
+  pendingWatchlistCard = null;
+  modalGeneration++;
   activeTrailerStopper = null;
   const relSec = document.getElementById('relatedMoviesSection');
   if (relSec) relSec.style.display = 'none';
@@ -869,6 +887,7 @@ function primeRelatedSection() {
 }
 
 async function loadRelatedMovies(id, type) {
+  const generation = modalGeneration;
   const section = document.getElementById('relatedMoviesSection');
   const grid = document.getElementById('relatedMoviesGrid');
   if (!section || !grid) return;
@@ -891,6 +910,7 @@ async function loadRelatedMovies(id, type) {
     if (type === 'movie' && currentModalMovie && currentModalMovie.belongs_to_collection) {
       const collectionId = currentModalMovie.belongs_to_collection.id;
       const collectionData = await tmdb(`/collection/${collectionId}`, { language: 'en-US' });
+      if (generation !== modalGeneration) return;
       if (collectionData && collectionData.parts) {
         collectionData.parts.sort((a, b) => (a.release_date || '0').localeCompare(b.release_date || '0'));
         collectionData.parts.forEach(movie => {
@@ -939,6 +959,7 @@ async function loadRelatedMovies(id, type) {
     }
 
     const results = await Promise.allSettled(fetchPromises);
+    if (generation !== modalGeneration) return;
 
     results.forEach((res) => {
       if (res.status === 'fulfilled' && res.value && res.value.results) {
@@ -1886,24 +1907,26 @@ function renderExternalSources(id, srcIdx, lang) {
  
 function getSelectedLang() {
   const select = document.getElementById('langSelect');
-  return select ? select.value : (localStorage.getItem('moviezone.playerLang') || 'hi');
+  if (select) return select.value;
+  try { return localStorage.getItem('moviezone.playerLang') || 'hi'; } catch (_) { return 'hi'; }
 }
  
 function setSelectedLang(lang) {
   const select = document.getElementById('langSelect');
   if (select) select.value = lang;
-  localStorage.setItem('moviezone.playerLang', lang);
+  try { localStorage.setItem('moviezone.playerLang', lang); } catch (_) {}
 }
  
 function getSelectedQuality() {
   const select = document.getElementById('qualitySelect');
-  return select ? select.value : (localStorage.getItem('moviezone.playerQuality') || 'fhd');
+  if (select) return select.value;
+  try { return localStorage.getItem('moviezone.playerQuality') || 'fhd'; } catch (_) { return 'fhd'; }
 }
  
 function setSelectedQuality(quality) {
   const select = document.getElementById('qualitySelect');
   if (select) select.value = quality;
-  localStorage.setItem('moviezone.playerQuality', quality);
+  try { localStorage.setItem('moviezone.playerQuality', quality); } catch (_) {}
 }
  
 /*  ══════════════════════════════════════════════════════════════════════
@@ -2109,7 +2132,8 @@ let _mzTriedSources = new Set();
 function resetTriedSources() { _mzTriedSources = new Set(); }
 
 function getSelectedSourceIdx() {
-  const raw = localStorage.getItem('moviezone.playerSourceIdx');
+  let raw = null;
+  try { raw = localStorage.getItem('moviezone.playerSourceIdx'); } catch (_) {}
   const saved = parseInt(raw === null ? '-1' : raw, 10);
   /*  candidateSourceIdxs (not the raw index list) so a server that declares
    *  itself unusable on this browser is never the opening pick either — otherwise
@@ -2150,7 +2174,7 @@ function getSelectedSourceIdx() {
 }
  
 function setSelectedSourceIdx(idx) {
-  localStorage.setItem('moviezone.playerSourceIdx', String(idx));
+  try { localStorage.setItem('moviezone.playerSourceIdx', String(idx)); } catch (_) {}
 }
  
 function buildSourceLabel(srcIdx) {
@@ -2174,7 +2198,8 @@ function playMovie() {
    *  live-action film), so getSelectedSourceIdx() opened another one. That is a
    *  per-title stand-in, not a new choice: keepPick leaves the saved server in
    *  place for the next title it does serve. */
-  const savedRaw = parseInt(localStorage.getItem('moviezone.playerSourceIdx') || '-1', 10);
+  let savedRaw = -1;
+  try { savedRaw = parseInt(localStorage.getItem('moviezone.playerSourceIdx') || '-1', 10); } catch (_) {}
   const savedSource = playerSources[savedRaw];
   let savedStandIn = false;
   if (savedSource && savedRaw !== currentSourceIdx && typeof savedSource.skip === 'function') {
@@ -2681,7 +2706,7 @@ function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
  
   // AUTO-SAVE TV PROGRESS (Continue Watching)
   if (type === 'tv') {
-    localStorage.setItem('mz_progress_' + id, JSON.stringify({ season: parseInt(s), episode: parseInt(e) }));
+    try { localStorage.setItem('mz_progress_' + id, JSON.stringify({ season: parseInt(s), episode: parseInt(e) })); } catch (_) {}
   }
 
   // ── INSTANT PLAY: agar yahi stream pehle se prewarm ho chuki hai to

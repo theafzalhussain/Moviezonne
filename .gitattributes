@@ -1,0 +1,12 @@
+# Keep asset hashes and line-based checks stable on Windows and Linux.
+*.js text eol=lf
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.css text eol=lf
+*.html text eol=lf
+*.json text eol=lf
+*.txt text eol=lf
+_headers text eol=lf
+.gitignore text eol=lf
+.assetsignore text eol=lf
+.vercelignore text eol=lf

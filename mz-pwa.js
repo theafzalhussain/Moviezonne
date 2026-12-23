@@ -39,10 +39,11 @@
     }
     // Cheap local signals, good enough to decide whether to show the button
     // before the controller lands.
+    let installed = false;
+    try { installed = localStorage.getItem('mz_app_installed') === '1'; } catch (_) {}
     const installedFallback = window.matchMedia('(display-mode: standalone)').matches ||
       window.matchMedia('(display-mode: fullscreen)').matches ||
-      window.navigator.standalone === true ||
-      localStorage.getItem('mz_app_installed') === '1';
+      window.navigator.standalone === true || installed;
     applyPwaInstallState(installedFallback);
   }
   setTimeout(syncPwaInstallState, 0);
@@ -94,7 +95,7 @@
   window.closePWABanner = function() {
     const banner = document.getElementById('pwa-install-banner');
     if (banner) banner.remove();
-    sessionStorage.setItem('mz_banner_closed', '1');
+    try { sessionStorage.setItem('mz_banner_closed', '1'); } catch (_) {}
   };
 
   // 3. NOTIFY ME System

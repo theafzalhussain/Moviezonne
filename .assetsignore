@@ -131,3 +131,8 @@ tv-mode.js
 tv-mode.css
 search-engine.js
 pwa-install.js
+tv-perf.js
+mz-pwa.js
+collections-hub.js
+.gitattributes
+debug.log

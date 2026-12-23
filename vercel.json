@@ -28,7 +28,7 @@
       "use": "@vercel/static"
     },
     {
-      "src": "{search-engine,search-engine.min,moviezone,moviezone.min,pwa-install,pwa-install.min,sw,tv-mode,tv-mode.min}.js",
+      "src": "{search-engine.min,moviezone.min,pwa-install.min,sw,tv-mode.min,tv-perf.min,mz-pwa.min,collections-hub.min,universes-rail,mz-extras,search-plus,downloads}.js",
       "use": "@vercel/static"
     },
     {
@@ -36,7 +36,7 @@
       "use": "@vercel/static"
     },
     {
-      "src": "collections-catalog.json",
+      "src": "{collections-catalog,search-vocab}.json",
       "use": "@vercel/static"
     }
   ],
@@ -75,6 +75,14 @@
     },
     {
       "source": "/sitemap-(.*).xml",
+      "destination": "/server.js"
+    },
+    {
+      "source": "/collection",
+      "destination": "/server.js"
+    },
+    {
+      "source": "/collection/(.*)",
       "destination": "/server.js"
     },
     {

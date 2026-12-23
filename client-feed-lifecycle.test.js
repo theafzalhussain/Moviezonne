@@ -22,7 +22,7 @@ function setupFeed() {
     console, Date, Set, Map, navigator: {onLine: true},
     document: {getElementById: id => id === 'movieGrid' ? grid : null},
     mzFeedPagerCategory: 'all', mzFeedPage: 1, mzFeedPoolExhausted: false,
-    isLoadingMore: false, _mzFeedLoadGeneration: 0, _mzFeedChainBudget: 0,
+    isLoadingMore: false, renderMoviesRunId: 0, _mzFeedLoadGeneration: 0, _mzFeedChainBudget: 0,
     currentMoviePage: 1, currentOttMode: 'all', currentCartoonMode: 'all', currentAnimeMode: 'all',
     OTT: {netflix: {}}, _mzFetchFailureCount: 0, allMovies: [],
     _mzPoolKey: cat => cat + ':' + (cat === 'kids' ? ctx.currentCartoonMode : cat === 'anime' ? ctx.currentAnimeMode : ctx.currentOttMode),
