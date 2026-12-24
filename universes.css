@@ -1129,3 +1129,36 @@ html[data-mz-tv="true"] .uv-veil::after { display: none; }
 }
 html[data-mz-tv="true"] .ch-toolbar { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: rgba(5, 5, 13, .97); }
 html[data-mz-tv="true"] .ch-movie-card-inner { animation: none; }
+
+#uvHeading { background: none; -webkit-text-fill-color: currentColor; filter: none; }
+#uvHeading::before { background: var(--gilt); animation: none; box-shadow: none; }
+.uv-section .uv-arrow { background: #13141b; color: #f7f1e5; border-color: #ffffff26; box-shadow: none; }
+.uv-section .uv-card { border-radius: 14px; }
+.uv-section .uv-count { background: #090a10d9; color: #efe8d8; border-color: #fff2; }
+.ch-detail-hero .ch-detail-hero-img { transition: transform .95s var(--glide); }
+.ch-detail-hero.ch-kenburns .ch-detail-hero-img { transform: scale(1.035); }
+.ch-detail-hero-content h1 { color: #fff9ed; overflow-wrap: anywhere; }
+.ch-detail-hero-content p { color: #d3d4db; }
+.ch-hero-actions .ch-hero-cta, .ch-hero-actions .ch-hero-ghost {
+  border-radius: 999px;
+  min-height: 46px;
+  max-width: 100%;
+  box-shadow: none;
+}
+.ch-hero-actions .ch-hero-cta { background: var(--gilt-fill); }
+.ch-hero-actions .ch-hero-ghost { background: #15161ed9; border: var(--rim); }
+.ch-toolbar { background: #0b0c13fa; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.ch-toolbar .ch-dtab { min-height: 40px; }
+.ch-movie-card .ch-movie-card-inner { border-radius: 13px; }
+.ch-movie-card .ch-movie-info h4 { font-weight: 600; font-size: .9rem; }
+@media(max-width:600px) {
+  .uv-section .uv-header { gap: .4rem; margin-bottom: .55rem; }
+  .uv-section .uv-rail > li { flex-basis: clamp(144px,43vw,185px); }
+  #main-content #uvHeading { font-size: clamp(1rem,5vw,1.25rem); gap: .55rem; }
+  .ch-movie-card .ch-movie-info h4 { font-size: .82rem; }
+  .ch-detail-hero-content h1 { font-size: clamp(2.1rem,10vw,3rem); }
+  .ch-hero-actions { gap: .55rem; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .ch-detail-hero.ch-kenburns .ch-detail-hero-img { transform: none; }
+}

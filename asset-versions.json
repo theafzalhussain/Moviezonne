@@ -1,11 +1,11 @@
 {
   "moviezone.min.js": {
-    "version": "18.1",
-    "sha256": "166b9bc4fed18ff5"
+    "version": "18.8",
+    "sha256": "4912d1ccc0074361"
   },
   "moviezone.min.css": {
-    "version": "9.28",
-    "sha256": "4dec5d6732428e93"
+    "version": "9.35",
+    "sha256": "630e8e97f8d9cc4b"
   },
   "tv-mode.min.js": {
     "version": "2.0",
@@ -28,12 +28,12 @@
     "sha256": "9694fd8dde60e4be"
   },
   "providers.css": {
-    "version": "12",
-    "sha256": "78efb81be11298da"
+    "version": "13",
+    "sha256": "6c9d5c05fdc985fa"
   },
   "universes.css": {
-    "version": "6",
-    "sha256": "3d6c02cd8d2e20bb"
+    "version": "7",
+    "sha256": "dc707a6c21a0d099"
   },
   "universes-rail.js": {
     "version": "6",

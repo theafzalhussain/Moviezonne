@@ -16,7 +16,7 @@ const MAX_BODY_BYTES = 100 * 1024;
 const MAX_DUE_PER_RUN = 500;
 
 const DEFAULT_VAPID_SUBJECT = 'mailto:admin@moviezone.dev';
-const NOTIFY_ICON = '/icon-192.png?v=2';
+const NOTIFY_ICON = '/icon-192.png?v=3';
 
 const TE = new TextEncoder();
 

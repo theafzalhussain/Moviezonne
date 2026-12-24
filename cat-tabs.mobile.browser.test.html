@@ -193,6 +193,20 @@
           heading && /ACTION/i.test(heading.textContent), heading ? heading.textContent : '');
       },
 
+      function () {
+        doc.querySelector('.cat-tab[onclick*="uhd4k"]').click();
+        doc.getElementById('movies-section').scrollIntoView({block: 'start', behavior: 'instant'});
+      },
+      function () {
+        var heading = box(doc.getElementById('sectionHeading'));
+        var nav = box(doc.getElementById('navbar'));
+        var active = box(strip.querySelector('.cat-tab.active'));
+        ok(P + '4K heading clears the fixed navigation', heading.t >= nav.b + 6,
+          'heading=' + heading.t + ' nav=' + nav.b);
+        ok(P + '4K pill stays inside the scroller vertically',
+          active.t >= box(strip).t && active.b <= box(strip).b);
+      },
+
       // Escape and outside taps still work at this size.
       function () { tap(dropBtn); },
       function () { doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); },

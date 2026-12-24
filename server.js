@@ -261,7 +261,7 @@ function resolveAsset(fileName) {
 }
 
 // Manifest/HTML asset references are URLs, not filenames — they routinely carry a
-// cache-busting query ("/icon-192.png?v=2") or percent-encoding. Strip the URL parts
+// cache-busting query ("/icon-192.png?v=3") or percent-encoding. Strip the URL parts
 // before touching the filesystem, otherwise the file is reported missing when it exists.
 // Returns null for anything not checkable on local disk (remote URLs, data:, traversal).
 function assetPathFromUrl(src) {
@@ -301,10 +301,10 @@ const FALLBACK_MANIFEST = {
   lang: 'en',
   dir: 'ltr',
   icons: [
-    { src: '/icon-192.png?v=2', sizes: '192x192', type: 'image/png', purpose: 'any' },
-    { src: '/icon-192.png?v=2', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
-    { src: '/icon-512.png?v=2', sizes: '512x512', type: 'image/png', purpose: 'any' },
-    { src: '/icon-512.png?v=2', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+    { src: '/icon-192.png?v=3', sizes: '192x192', type: 'image/png', purpose: 'any' },
+    { src: '/icon-192.png?v=3', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
+    { src: '/icon-512.png?v=3', sizes: '512x512', type: 'image/png', purpose: 'any' },
+    { src: '/icon-512.png?v=3', sizes: '512x512', type: 'image/png', purpose: 'maskable' }
   ],
   categories: ['entertainment'],
   related_applications: [
@@ -627,8 +627,8 @@ app.post('/api/notify-movies', async (req, res) => {
         title: 'MovieZone',
         body: `Notification set for ${String(title).slice(0, 120)} (${releaseDate}).`,
         url: notificationUrl,
-        icon: '/icon-192.png?v=2',
-        badge: '/icon-192.png?v=2',
+        icon: '/icon-192.png?v=3',
+        badge: '/icon-192.png?v=3',
         tag: `notify-confirm-${numericMovieId}`,
         type: 'notify-confirmation'
       });
@@ -699,8 +699,8 @@ async function processDueNotifications() {
       title: 'Now available on MovieZone',
       body: `${movie.title} has released. Tap to view details.`,
       url: movie.url || '/#upcoming',
-      icon: '/icon-192.png?v=2',
-      badge: '/icon-192.png?v=2',
+      icon: '/icon-192.png?v=3',
+      badge: '/icon-192.png?v=3',
       tag: `movie-release-${movie.movieId}`,
       type: 'movie-release'
     });
@@ -746,8 +746,8 @@ app.post('/api/push/send', async (req, res) => {
         title,
         body,
         url: typeof url === 'string' && url.startsWith('/') ? url : '/',
-        icon: '/icon-192.png?v=2',
-        badge: '/icon-192.png?v=2',
+        icon: '/icon-192.png?v=3',
+        badge: '/icon-192.png?v=3',
         tag: `broadcast-${Date.now()}`
       });
       if (result.sent) sent++;

@@ -13,7 +13,8 @@ function section(start, end) {
 }
 
 function list(storage) {
-  const ctx = { localStorage: storage, isWatchlistMode: false, showToast(msg) { ctx.message = msg; } };
+  const bookmark = { dataset: { save: '5', type: 'movie' }, setAttribute(_, state) { this.saved = state; } };
+  const ctx = { bookmark, document: { querySelectorAll: () => [bookmark] }, localStorage: storage, isWatchlistMode: false, showToast(msg) { ctx.message = msg; } };
   vm.runInNewContext(section('let pendingWatchlistCard', 'let isFullViewMovies') +
     '\nthis.items = watchlist; this.toggle = toggleWatchlistItem;', ctx);
   return ctx;
@@ -39,10 +40,12 @@ test('saved titles are compact, reloadable, and distinguished by media type', ()
   ctx.toggle({ id: 5, title: 'Orbit', credits: { cast: ['x'.repeat(10000)] } }, 'movie');
   ctx.toggle({ id: 5, name: 'Stars' }, 'tv');
   assert.ok(raw.length < 1024);
+  assert.equal(ctx.bookmark.saved, 'true');
   const restored = list(storage);
   assert.equal(restored.items.length, 2);
   restored.toggle({ id: 5, title: 'Orbit' }, 'movie');
   assert.equal(restored.items.length, 1);
+  assert.equal(restored.bookmark.saved, 'false');
   assert.equal(restored.items[0].name, 'Stars');
 });
 
@@ -91,4 +94,62 @@ test('the client stays on its own origin and Vercel includes the browser assets'
   for (const route of ['/collection', '/collection/(.*)']) {
     assert.ok(config.rewrites.some(r => r.source === route && r.destination === '/server.js'));
   }
+});
+
+test('player UI signals, playback progress and terminal errors are distinct', () => {
+  const frame = { isConnected: true, contentWindow: {} };
+  const signal = { origin: 'https://player.test', prefix: 'vidrift:' };
+  let listener, timer, loads = 0, failures = 0;
+  const ctx = {
+    window: { addEventListener(_, fn) { listener = fn; } },
+    document: { getElementById() { return frame; } },
+    setTimeout(fn) { timer = fn; return 1; },
+    clearTimeout() { timer = null; },
+    recordPlayerLoad() { loads++; }
+  };
+  vm.runInNewContext(section('const MZ_SIGNAL_GRACE_MS', 'const MZ_FRAME_REFERRER'), ctx);
+  const start = () => {
+    ctx.armSignalWatch({ name: 'Sample', signal }, frame, () => { failures++; });
+    ctx.startSignalGrace(frame);
+  };
+  const send = (type, extra = {}, sender = frame.contentWindow) =>
+    listener({ source: sender, origin: signal.origin, data: { type: signal.prefix + type, ...extra } });
+  start();
+  send('error', { fatal: true }, {});
+  assert.equal(failures, 0);
+  assert.equal(typeof timer, 'function');
+  send('providers');
+  assert.equal(timer, null);
+  send('error', { fatal: false, status: 404 });
+  assert.equal(loads, 0);
+  assert.equal(failures, 0);
+  send('error', { fatal: true, status: 502 });
+  send('error', { fatal: true, status: 502 });
+  assert.equal(failures, 1);
+  start();
+  send('progress', { currentTime: 1 });
+  send('progress', { currentTime: 2 });
+  assert.equal(loads, 1);
+  start();
+  frame.isConnected = false;
+  timer();
+  assert.equal(failures, 1);
+  frame.isConnected = true;
+  start();
+  timer();
+  assert.equal(failures, 2);
+});
+
+test('automatic retries stop at exhaustion and never reset the tried set', () => {
+  const tried = new Set(['First', 'Second']);
+  const ctx = {
+    currentModalMovie: {}, candidateSourceIdxs: () => [0, 1], rankSourceIdxs: arr => arr,
+    playerSources: [{ name: 'First' }, { name: 'Second' }], _mzTriedSources: tried,
+    document: { getElementById: () => null }, showToast: text => { ctx.notice = text; },
+    loadPlayer() { assert.fail('retried a failed source'); }
+  };
+  vm.runInNewContext(section('function autoRetryNextServer(', 'let _tryAllRunning'), ctx);
+  ctx.autoRetryNextServer(1, 1, 'en', 'auto', 'movie');
+  assert.match(ctx.notice, /servers tried/);
+  assert.equal(tried.size, 2);
 });

@@ -29,9 +29,9 @@
   --card3: #181825;
 
   /* Gold palette */
-  --gold: #ffc107;
-  --gold2: #e6b800;
-  --gold3: #ffd750;
+  --gold: #ecc57f;
+  --gold2: #d3a457;
+  --gold3: #ffdda1;
   --gold-dim: rgba(245, 197, 24, 0.15);
   --gold-glow: rgba(245, 197, 24, 0.22);
 
@@ -61,7 +61,7 @@
   --border-gold: rgba(245, 197, 24, 0.18);
 
   /* Luxury gradients */
-  --grad-gold: linear-gradient(135deg, #fff3b0 0%, #f5c518 30%, #e6a800 65%, #c68000 100%);
+  --grad-gold: linear-gradient(115deg,#ffe4a9,#e6b86c);
   --grad-cinematic: linear-gradient(135deg, #7c3aed 0%, #e63946 50%, #f5c518 100%);
   --grad-premium: linear-gradient(135deg, #f5c518 0%, #ff7a59 45%, #a855f7 100%);
 
@@ -304,18 +304,6 @@ body {
   }
 }
 
-@keyframes sparkExplode {
-  0% {
-    transform: translate(-50%, -50%) scale(1);
-    opacity: 1;
-  }
-
-  100% {
-    transform: translate(calc(-50% + var(--tx)), calc(-50% + var(--ty))) scale(0);
-    opacity: 0;
-  }
-}
-
 /* ✨ 3D LUXURY JUGNU (FIREFLIES) ANIMATION — removed with .particle; see the
    note where .ambient-particles used to be defined. */
 
@@ -323,185 +311,82 @@ body {
    ULTRA PREMIUM ENHANCEMENTS (Loader, Glow, Reveal)
    ═══════════════════════════════════════════════════════════════ */
 
+/* The mark is inline so the first frame never waits for artwork or scripts. */
 #mz-loader {
-  /* The navbar medallion is reused here, and it reads these from #navbar. */
-  --nav-gold: 245, 197, 24;
-  --nav-ease: cubic-bezier(0.22, 1, 0.36, 1);
   position: fixed;
   inset: 0;
-  /*  A lit stage rather than a flat black card: a warm pool behind the mark, a
-      cool violet and a red ember in the corners, and a vignette that pulls the
-      eye to the centre. Paint only — nothing here animates. */
-  background:
-    radial-gradient(38% 34% at 50% 46%, rgba(245, 197, 24, 0.11), transparent 70%),
-    radial-gradient(60% 50% at 12% 0%, rgba(124, 58, 237, 0.16), transparent 70%),
-    radial-gradient(50% 45% at 92% 100%, rgba(230, 57, 70, 0.1), transparent 70%),
-    radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.6) 100%),
-    var(--bg);
   z-index: 999999;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  /* 0.8s -> 0.35s. The overlay is dropped on DOMContentLoaded now, so this
-     transition is the last thing standing between the visitor and a page that is
-     already fully rendered underneath. Half a second of decorative fade there is
-     half a second of perceived load time. */
-  transition: opacity 0.35s var(--ease-smooth), visibility 0.35s;
-}
-
-#mz-loader.loader-hidden {
-  opacity: 0;
-  visibility: hidden;
-}
-
-/*  The brand steps forward as the stage fades, so the exit reads as the curtain
-    opening onto the page rather than as a black card switching off. */
-.mz-loader-brand {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 1.15rem;
-  transition: transform 0.35s var(--ease-smooth);
-}
-
-.loader-hidden .mz-loader-brand {
-  transform: scale(1.06);
-}
-
-.loader-icon {
-  position: relative;
   display: grid;
   place-items: center;
-  width: 104px;
-  height: 104px;
+  background: radial-gradient(ellipse at 50% 46%,#94713b25,transparent 47%),
+              linear-gradient(130deg,#060710f7,#090910eb 50%,#03030bf7);
+  transition: opacity .32s ease,visibility .32s;
 }
-
-.loader-icon .nav-logo-mark {
-  width: 4.4rem;
-  height: 4.4rem;
-  font-size: 1.75rem;
-  letter-spacing: 2px;
+#mz-loader.loader-hidden { opacity: 0; visibility: hidden; pointer-events: none; }
+.mz-loader-brand { display: grid; justify-items: center; gap: 1.35rem; transition: transform .32s var(--glide); }
+.loader-hidden .mz-loader-brand { transform: translateY(-4px) scale(1.04); }
+.loader-icon {
+  position: relative;
+  width: clamp(86px,13vmin,168px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid #eed29645;
+  background: radial-gradient(circle at 50% 30%,#29251f,#0a0a10 75%);
+  box-shadow: inset 0 1px #ffe5b126,0 8px 36px #0006,0 0 52px #eabe6821;
 }
-
-/*  The spinner: a conic arc fading from gold through ember to violet, masked
-    to a 3px ring. Rotating it is a pure compositor transform. */
+.loader-icon .mz-monogram { width: 57%; height: auto; }
 .loader-ring {
   position: absolute;
-  inset: 0;
+  inset: -7px;
+  border: 1px solid #f1cd851f;
+  border-top-color: #ffe6ab;
+  border-bottom-color: #d5a95d;
   border-radius: 50%;
-  background: conic-gradient(from 0deg, transparent 0 32%, rgba(124, 58, 237, 0.9) 58%, #ff7a59 80%, #ffd750 100%);
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2.5px));
-  animation: mzLoaderSpin 1.1s linear infinite;
 }
-
-.loader-ring::after {
+.loader-ring::before {
   content: '';
   position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.05);
+  left: 50%;
+  top: -3px;
+  width: 5px;
+  height: 5px;
+  background: #ffe9bc;
+  transform: rotate(45deg);
+  box-shadow: 0 0 12px #ffc666;
 }
-
-.loader-text {
-  text-align: center;
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-}
-
+.loader-text { text-align: center; display: grid; gap: .5rem; }
 .loader-text-main {
-  font-family: 'Bebas Neue', sans-serif;
-  font-size: 2.6rem;
-  letter-spacing: 7px;
-  /* Optical centring: tracking adds space after the last letter too. */
-  margin-right: -7px;
-  background: var(--grad-premium);
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  background-clip: text;
-  line-height: 1;
+  font: 400 clamp(2rem,6.4vmin,4.6rem)/1 'Bebas Neue',sans-serif;
+  letter-spacing: .15em;
+  padding-left: .15em;
+  color: #fff6df;
 }
-
 .loader-text-sub {
-  font-family: 'Outfit', sans-serif;
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 5px;
-  margin-right: -5px;
-  color: rgba(245, 197, 24, 0.7);
+  color: #edcd94;
+  font: 500 clamp(.58rem,1.38vmin,1rem)/1.2 'Outfit',sans-serif;
+  letter-spacing: .38em;
+  padding-left: .38em;
   text-transform: uppercase;
 }
-
-/*  Indeterminate progress: a short gold sweep travelling along a hairline. */
-.loader-bar {
-  position: relative;
-  width: 132px;
-  height: 2px;
-  margin-top: 0.35rem;
-  border-radius: 2px;
-  overflow: hidden;
-  background: rgba(255, 255, 255, 0.08);
-}
-
+.loader-bar { width: 75%; height: 1px; overflow: hidden; background: #e9cd9324; }
 .loader-bar::after {
   content: '';
-  position: absolute;
-  inset: 0;
-  width: 40%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, transparent, #ffd750, transparent);
-  animation: mzLoaderSweep 1.25s var(--ease-smooth) infinite;
+  display: block;
+  width: 50%;
+  height: 100%;
+  background: linear-gradient(90deg,transparent,#ffe8ac,transparent);
 }
-
-@keyframes mzLoaderSpin {
-  to {
-    transform: rotate(1turn);
-  }
+@media (prefers-reduced-motion:no-preference) {
+  #mz-loader:not(.loader-hidden) .loader-ring { animation: mzLoaderSpin 2.4s linear infinite !important; }
+  #mz-loader:not(.loader-hidden) .loader-bar::after { animation: mzLoaderSweep 1.05s ease-in-out infinite !important; }
+  #mz-loader .loader-icon .mz-monogram { animation: mzLogoRise .42s var(--glide) !important; }
 }
-
-@keyframes mzLoaderSweep {
-  from {
-    transform: translateX(-100%);
-  }
-
-  to {
-    transform: translateX(250%);
-  }
-}
-
-/*  The phone block and .low-end-mode both stop every animation on the page
-    (`*` and `.low-end-mode *` at !important). These two are exempt — the
-    id outranks both — because they are transform-only, run on the compositor,
-    and exist only while the page is loading, which is precisely when a frozen
-    spinner reads as a hung page. Reduced motion still wins: this whole block
-    is gated on no-preference. */
-@media (prefers-reduced-motion: no-preference) {
-  #mz-loader .loader-ring {
-    animation: mzLoaderSpin 1.1s linear infinite !important;
-  }
-
-  #mz-loader .loader-bar::after {
-    animation: mzLoaderSweep 1.25s var(--ease-smooth) infinite !important;
-  }
-}
-
-@media (max-width: 600px) {
-  .loader-icon {
-    width: 92px;
-    height: 92px;
-  }
-
-  .loader-icon .nav-logo-mark {
-    width: 3.9rem;
-    height: 3.9rem;
-    font-size: 1.55rem;
-  }
-
-  .loader-text-main {
-    font-size: 2.25rem;
-  }
-}
+@keyframes mzLoaderSpin { to { transform: rotate(1turn); } }
+@keyframes mzLoaderSweep { from { transform: translateX(-100%); } to { transform: translateX(200%); } }
+@keyframes mzLogoRise { from { transform: scale(.85); opacity: .6; } }
+@media (max-height:340px) { .mz-loader-brand { gap: .9rem; } }
 
 /*  CUSTOM CURSOR REMOVED (perf + input latency)
  *
@@ -530,37 +415,6 @@ body {
   opacity: 1;
 }
 
-/* ── Click Sparks ── */
-.click-spark {
-  position: fixed;
-  width: 4.5px;
-  height: 4.5px;
-  border-radius: 50%;
-  background: var(--gold);
-  box-shadow: 0 0 12px var(--gold), 0 0 20px var(--accent);
-  pointer-events: none;
-  z-index: 10001;
-  will-change: transform, opacity;
-  animation: sparkExplode 0.6s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
-}
-
-/*  ── Ambient Particles (Jugnu / fireflies) — REMOVED ──
- *
- *  18 fixed divs floated 120vh up the viewport on an infinite 12–30s loop. Each
- *  one carried three stacked box-shadows as its glow, and the keyframes animated
- *  transform *and* box-shadow together — box-shadow is not a compositor-only
- *  property, so all 18 forced a paint on every single frame, forever, on top of
- *  a full-screen fixed layer sitting at z-index 99 above the whole grid.
- *
- *  That is a permanent per-frame paint cost for pure decoration, and it competed
- *  with scrolling and with poster decode during load. The @keyframes
- *  floatParticle3D block and the JS that built the container are gone too.
- *
- *  The mobile/low-end/reduced-motion blocks near the end of this file used to
- *  `display: none` this layer; those rules are gone as well since there is
- *  nothing left to hide. */
-
-/* ── Mobile Nav Overlay ── */
 .mobile-nav-overlay {
   position: fixed;
   inset: 0;
@@ -587,12 +441,7 @@ body {
    <body> rather than to #navbar — a child of a backdrop-filtered ancestor is
    composited inside that filter, which used to make the panel blur itself.
 
-   It carries the same three ideas as the navbar so the two read as one product:
-   the brand medallion is literally the same .nav-logo-mark element, light comes
-   from the top on every surface, and gold appears only on the active row and the
-   brand. The left edge is a masked hairline that fades out top and bottom, which
-   is what stops the panel looking like it was cut out of the page.
-   ═══════════════════════════════════════════════════════════════ */
+   The header uses the same monogram as the navigation bar. */
 #mzMobilePanel {
   position: fixed;
   top: 0;
@@ -667,14 +516,6 @@ body {
   min-width: 0;
 }
 
-/* The navbar medallion, reused verbatim. Sized here so the phone breakpoints
-   that shrink it in the bar cannot shrink it in the panel too. */
-#mzMobilePanel .nav-logo-mark {
-  width: 2.2rem;
-  height: 2.2rem;
-  font-size: 0.84rem;
-}
-
 #mzMobilePanel .mz-mp-brandcopy {
   display: flex;
   flex-direction: column;
@@ -693,16 +534,6 @@ body {
   background-clip: text;
   -webkit-text-fill-color: transparent;
   color: transparent;
-}
-
-#mzMobilePanel .mz-mp-tag {
-  font-family: 'Outfit', sans-serif;
-  font-size: 0.5rem;
-  font-weight: 700;
-  letter-spacing: 2.6px;
-  text-transform: uppercase;
-  color: rgba(255, 226, 150, 0.55);
-  white-space: nowrap;
 }
 
 #mzMobilePanel .mz-mp-close {
@@ -826,52 +657,15 @@ body {
   opacity: 0.75;
 }
 
-#mzMobilePanel .mz-mp-footer {
-  position: relative;
-  padding: 1rem 1.1rem 1.15rem;
-  text-align: center;
-}
-
-#mzMobilePanel .mz-mp-footer::before {
-  content: '';
-  position: absolute;
-  left: 1.1rem;
-  right: 1.1rem;
-  top: 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(245, 197, 24, 0.28) 50%, transparent);
-}
-
-#mzMobilePanel .mz-mp-footer span {
-  font-family: 'Outfit', sans-serif;
-  font-size: 0.6rem;
-  font-weight: 700;
-  letter-spacing: 2.6px;
-  color: rgba(255, 226, 150, 0.32);
-  text-transform: uppercase;
-}
-
-/* Short viewports — landscape phones and small desktop windows. The header and
-   footer chrome ate most of a 360px-tall panel, leaving the link list with
-   almost no room; trim the chrome so the links stay the tallest part. */
+/* Keep navigation links accessible on short landscape screens. */
 @media (max-height: 560px) {
   #mzMobilePanel .mz-mp-header {
     padding: 0.75rem 1rem 0.65rem;
   }
 
-  #mzMobilePanel .nav-logo-mark {
-    width: 1.85rem;
-    height: 1.85rem;
-    font-size: 0.72rem;
-  }
-
   #mzMobilePanel .mz-mp-name {
     font-size: 1.05rem;
     letter-spacing: 2.2px;
-  }
-
-  #mzMobilePanel .mz-mp-tag {
-    display: none;
   }
 
   #mzMobilePanel .mz-mp-close {
@@ -889,10 +683,6 @@ body {
     padding: 0.58rem 0.85rem 0.58rem 1rem;
     font-size: 0.9rem;
     border-radius: 11px;
-  }
-
-  #mzMobilePanel .mz-mp-footer {
-    padding: 0.55rem 1rem 0.65rem;
   }
 }
 
@@ -986,14 +776,19 @@ body {
     border-radius: 12px;
   }
 
-  /*  Room for the bar at the end of the page, and the toast lifted clear of it. */
+  /* Reserve the bottom bar. Keep notices clear of playback controls. */
   html.mz-has-tabbar body {
     padding-bottom: calc(58px + env(safe-area-inset-bottom, 0px));
   }
 
   html.mz-has-tabbar #toast {
-    bottom: calc(70px + env(safe-area-inset-bottom, 0px));
+    top: calc(68px + env(safe-area-inset-top, 0px));
+    bottom: auto;
+    right: 4%;
+    max-width: 92%;
+    transform: translateY(-10px);
   }
+  html.mz-has-tabbar #toast.show { transform: none; }
 }
 
 /* ── Ripple Effect ── */
@@ -1092,100 +887,6 @@ body {
     box-shadow 0.45s var(--nav-ease);
 }
 
-/*  Ambient light layer: one broad specular at the top edge plus a gold and a
-    violet bloom in the two upper corners. Always on at 0.9 — it is what stops
-    the glass looking flat — and taken to full when the bar detaches on scroll. */
-#navbar::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background:
-    radial-gradient(125% 200% at 50% -85%, rgba(255, 255, 255, 0.10) 0%, transparent 58%),
-    radial-gradient(62% 165% at 6% 0%, rgba(var(--nav-gold), 0.10) 0%, transparent 55%),
-    radial-gradient(62% 165% at 94% 0%, rgba(124, 58, 237, 0.10) 0%, transparent 55%);
-  pointer-events: none;
-  opacity: 0.9;
-  transition: opacity 0.5s ease;
-}
-
-/*  Hairline jewel edge. A masked 1px gradient ring, not a border: it fades to
-    nothing at both ends so the bar looks lit rather than outlined. Champagne at
-    the shoulders, a single cool violet note past the middle to keep it from
-    reading as plain yellow. */
-#navbar::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  padding: 1px;
-  background: linear-gradient(100deg,
-      rgba(var(--nav-gold), 0) 0%,
-      rgba(255, 244, 202, 0.7) 24%,
-      rgba(var(--nav-gold), 0.16) 45%,
-      rgba(124, 58, 237, 0.3) 63%,
-      rgba(var(--nav-gold), 0) 100%);
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  -webkit-mask-composite: xor;
-  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  mask-composite: exclude;
-  pointer-events: none;
-  opacity: 0.5;
-  transition: opacity 0.45s ease;
-}
-
-/*  Scrolled = "detached". The glass goes denser (there is real content behind it
-    now, so it has to stay legible), the jewel edge comes up, and a low gold
-    bloom appears under the bar. The geometry change that goes with it — a
-    slightly narrower, tighter bar — is desktop-only and lives further down. */
-#navbar.scrolled {
-  background:
-    linear-gradient(180deg, rgba(18, 18, 30, 0.88) 0%, rgba(6, 6, 14, 0.95) 100%);
-  border-color: rgba(255, 255, 255, 0.07);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.1),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.6),
-    0 26px 60px -20px rgba(0, 0, 0, 0.92),
-    0 0 40px -14px rgba(var(--nav-gold), 0.22);
-}
-
-#navbar.scrolled::before {
-  opacity: 1;
-}
-
-#navbar.scrolled::after {
-  opacity: 0.95;
-}
-
-/*  Focus lifts the LIGHT, not the geometry. This used to be
-    `transform: translateY(-2px)`, which moved the whole bar — and the search
-    dropdown anchored inside it — the instant the field was clicked. */
-#navbar:focus-within {
-  border-color: rgba(var(--nav-gold), 0.16);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.11),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.6),
-    0 28px 64px -20px rgba(0, 0, 0, 0.9),
-    0 0 52px -16px rgba(var(--nav-gold), 0.3);
-}
-
-#navbar:focus-within::after {
-  opacity: 1;
-}
-
-/*  Desktop condense-on-scroll: the padding tightens and the glass tightens with
-    it. Pure chrome — #navbar is position:fixed, so nothing below it can be moved
-    by this and it cannot cost a layout shift. Kept off phones and tablets on
-    purpose: the mobile bar is already at its minimum, and the ≤768px block clamps
-    every transition to 0.2s, so an animated size change there arrives as a jump
-    rather than a settle. */
-@media (min-width: 1025px) {
-  #navbar.scrolled {
-    padding-top: 0.34rem;
-    padding-bottom: 0.34rem;
-  }
-}
-
 .nav-brand {
   display: flex;
   align-items: center;
@@ -1210,93 +911,21 @@ body {
   outline-offset: 2px;
 }
 
-/* App/TV artwork stays hidden on desktop and mobile website chrome. */
-.nav-logo-tv {
-  display: none;
-}
+/* Older cached shells include a TV image alongside the monogram and
+   a second line of text. Keep one mark while those shells expire. */
+.nav-logo > .nav-logo-tv,
+.nav-logo .nav-logo-sub,
+.nav-logo > .mz-monogram ~ .nav-logo-mark,
+#mzMobilePanel .mz-mp-tag,
+#mzMobilePanel .mz-mp-footer { display: none; }
 
-/*  The medallion. Struck metal, not a flat gold square: a vertical gold ramp for
-    the body, a bright inset on the top edge and a dark one on the bottom for the
-    bevel, ::before for the specular pool, ::after for a sheen that sweeps across
-    on hover. `overflow: hidden` is what keeps the sweep inside the squircle. */
-.nav-logo-mark {
-  position: relative;
-  overflow: hidden;
-  width: 2.18rem;
-  height: 2.18rem;
-  border-radius: 34%;
-  display: grid;
-  place-items: center;
-  flex-shrink: 0;
-  font-family: 'Bebas Neue', sans-serif;
-  font-size: 0.88rem;
-  letter-spacing: 1.3px;
-  color: #1c1403;
-  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.45);
-  background: linear-gradient(160deg,
-      #fff6cf 0%, #ffd75e 26%, #f5c518 52%, #d99b0c 78%, #b57708 100%);
-  border: 1px solid rgba(255, 246, 214, 0.7);
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.85),
-    inset 0 -2px 3px rgba(120, 76, 0, 0.35),
-    0 4px 10px -2px rgba(var(--nav-gold), 0.45),
-    0 10px 28px -10px rgba(var(--nav-gold), 0.55);
-  transition: transform 0.5s var(--nav-ease), box-shadow 0.4s ease;
-}
-
-.nav-logo-mark::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background:
-    radial-gradient(80% 60% at 26% 12%, rgba(255, 255, 255, 0.72), transparent 62%),
-    radial-gradient(70% 50% at 80% 100%, rgba(120, 70, 0, 0.26), transparent 60%);
-  pointer-events: none;
-}
-
-.nav-logo-mark::after {
-  content: '';
-  position: absolute;
-  top: -60%;
-  left: 0;
-  width: 55%;
-  height: 220%;
-  transform: translateX(-230%) rotate(18deg);
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.85), transparent);
-  opacity: 0;
-  pointer-events: none;
-}
-
-.nav-logo:hover .nav-logo-mark::after {
-  animation: navMarkSheen 0.85s var(--nav-ease);
-}
-
-/*  translateX, not `left`: this element is always in the DOM, so animating an
-    offset property would force layout on every frame of the sweep. */
-@keyframes navMarkSheen {
-  0% {
-    transform: translateX(-230%) rotate(18deg);
-    opacity: 0;
-  }
-
-  25% {
-    opacity: 0.9;
-  }
-
-  100% {
-    transform: translateX(310%) rotate(18deg);
-    opacity: 0;
-  }
-}
-
-.nav-logo:hover .nav-logo-mark {
-  transform: translateY(-1px) rotate(-4deg) scale(1.05);
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.9),
-    inset 0 -2px 3px rgba(120, 76, 0, 0.3),
-    0 6px 14px -2px rgba(var(--nav-gold), 0.55),
-    0 16px 36px -10px rgba(var(--nav-gold), 0.7);
+.nav-logo > .nav-logo-mark,
+#mzMobilePanel .nav-logo-mark {
+  flex: none;
+  width: 2.15rem;
+  height: 1.85rem;
+  font-size: 0;
+  background: url('/moviezone-logo.webp?v=3') center / contain no-repeat;
 }
 
 .nav-logo-copy {
@@ -1309,10 +938,6 @@ body {
   min-width: 0;
 }
 
-/*  Metallic wordmark. The ramp is wider than the text (background-size 220%) and
-    parked left of centre; hover slides it across, which reads as light travelling
-    over brushed gold. drop-shadow, not text-shadow: the glyphs are a clipped
-    background, so only a filter can actually see their shape. */
 .nav-logo-main {
   font-family: 'Bebas Neue', sans-serif;
   font-size: 1.58rem;
@@ -1339,40 +964,6 @@ body {
   filter:
     drop-shadow(0 1px 0 rgba(0, 0, 0, 0.5))
     drop-shadow(0 6px 22px rgba(var(--nav-gold), 0.4));
-}
-
-/*  "CINEMA CLUB" as a proper brand sub-line: a struck gold lozenge, the words,
-    then a hairline that fades out — the lockup convention every luxury mark uses
-    to stop a subtitle from floating loose under a wordmark. */
-.nav-logo-sub {
-  display: flex;
-  align-items: center;
-  gap: 0.38rem;
-  font-family: 'Outfit', sans-serif;
-  font-size: 0.53rem;
-  font-weight: 700;
-  letter-spacing: 2.9px;
-  text-transform: uppercase;
-  color: rgba(255, 226, 150, 0.62);
-  white-space: nowrap;
-}
-
-.nav-logo-sub::before {
-  content: '';
-  flex: 0 0 4px;
-  width: 4px;
-  height: 4px;
-  border-radius: 1px;
-  transform: rotate(45deg);
-  background: linear-gradient(135deg, #ffe9a8, #f5c518);
-  box-shadow: 0 0 6px rgba(var(--nav-gold), 0.7);
-}
-
-.nav-logo-sub::after {
-  content: '';
-  flex: 0 0 22px;
-  height: 1px;
-  background: linear-gradient(90deg, rgba(var(--nav-gold), 0.5), transparent);
 }
 
 /*  ── Nav links: one recessed capsule + one sliding gold pill ────────────────
@@ -2185,71 +1776,34 @@ body {
   contain: layout paint style;
 }
 
-/* Film grain overlay */
-#hero::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.025'/%3E%3C/svg%3E");
-  pointer-events: none;
-  z-index: 5;
-  opacity: 0.5;
-}
-
-/* Vignette + premium cinematic frame */
-#hero::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(ellipse at center, transparent 50%, rgba(3, 3, 10, 0.55) 100%);
-  box-shadow:
-    inset 0 0 0 1px rgba(245, 197, 24, 0.05),
-    inset 0 -140px 180px -90px rgba(0, 0, 0, 0.75);
-  pointer-events: none;
-  z-index: 4;
-}
-
-.carousel-track {
-  display: flex;
-  height: 100%;
-  transition: transform 1s cubic-bezier(0.86, 0, 0.07, 1);
-  will-change: transform;
-}
-
+/* Stack featured artwork to avoid sweeping through intermediate titles
+   when wrapping from the last slide to the first. */
+.carousel-track { position: relative; height: 100%; }
 .carousel-slide {
-  min-width: 100%;
-  height: 100%;
-  position: relative;
+  position: absolute;
+  inset: 0;
   overflow: hidden;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+.carousel-slide.active {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+  z-index: 1;
 }
 
+/* The full-bleed image stays at its natural scale between transitions.
+   Only the active slide animates on larger, motion-enabled displays. */
 .slide-bg {
   position: absolute;
-  inset: -5%;
+  inset: 0;
   background-size: cover;
   background-position: center top;
-  transform: scale(1.12);
-  transition: transform 12s cubic-bezier(0.25, 0.46, 0.45, 0.94), filter 1s ease;
-  filter: brightness(0.48) saturate(1.1);
-  will-change: transform;
 }
 
-/*  LCP element.
- *  Slide 0's backdrop is an <img fetchpriority="high"> nested inside .slide-bg
- *  instead of a background-image on it. Reason: a background-image is invisible
- *  to the preload scanner and is fetched at Low priority, and it is only a
- *  "background" LCP candidate. An <img> is requested at Highest priority the
- *  instant it is inserted.
- *
- *  Nesting rather than replacing is deliberate: the img inherits .slide-bg's
- *  inset:-5%, scale() and brightness filter, so the Ken-Burns zoom and the
- *  colour grade are byte-for-byte the same effect as before. These two
- *  properties just reproduce what background-size:cover +
- *  background-position:center top were doing.
- *
- *  Slides 1..n render the same <img> (inside the same <picture>), but only once
- *  ensureSlideBg() materialises them, and at fetchpriority="low".
- */
+/* First artwork is high priority. Later slides materialise on demand. */
 .slide-bg > picture {
   /* <picture> is an inline wrapper. The <img> inside is absolutely positioned, so
      the wrapper contributes nothing but a stray line box; display:contents takes
@@ -2269,11 +1823,6 @@ body {
   border: 0;
   user-select: none;
   -webkit-user-select: none;
-}
-
-.carousel-slide.active .slide-bg {
-  transform: scale(1.0);
-  filter: brightness(0.52) saturate(1.15);
 }
 
 /*  ── SLIDE SCRIM ──
@@ -2330,9 +1879,7 @@ body {
   bottom: 19%;
   left: 5.5%;
   max-width: 680px;
-  transform: translateY(40px);
   opacity: 0;
-  transition: transform 1.1s var(--ease-smooth) 0.35s, opacity 0.9s ease 0.35s;
   z-index: 6;
 }
 
@@ -2423,7 +1970,7 @@ body {
    *  viewport before the fix: 70px of ink inside a 65px box, and the cut was
    *  clearly visible on the hero title. Padding adds room without changing
    *  the clamp's line count or the tight setting. */
-  padding: 0.1em 0 0.08em;
+  padding: 0.1em 0 0;
   text-wrap: balance;
   /*  Both of these are declared EXPLICITLY, not left to inherit.
 
@@ -2442,64 +1989,6 @@ body {
   -webkit-text-fill-color: #fff;
 }
 
-/*  ── TITLE SHEEN ──
-    A gold highlight sweeps across the movie name once, each time a slide becomes
-    the active one.
-
-    Why a sweep and not a gold gradient fill. An earlier pass DID tint the whole
-    title white-to-gold permanently, and it had to come out: over a warm-lit
-    backdrop the gold half of the letterforms sank into the image. A moving
-    highlight gives the same expensive look without ever leaving the text less
-    readable than solid white - the gold band is only over a third of the word at
-    any instant, and when the animation finishes the title is plain white again.
-
-    One-shot, not infinite. goToSlide() adds and removes .active, so the animation
-    restarts on every slide change for free. An infinite loop would repaint the
-    largest text on the page forever for a decoration nobody is looking at after
-    the first second.
-
-    Both guards matter and neither is optional:
-      - html:not(.low-end-mode) keeps background-clip: text away from weak devices
-        entirely. .low-end-mode * forces animation: none, and a clipped title
-        with no animation would be a transparent title.
-      - prefers-reduced-motion is a sweep across the biggest element on screen. */
-@media (prefers-reduced-motion: no-preference) {
-  html:not(.low-end-mode) .carousel-slide.active .slide-title-text {
-    background: linear-gradient(100deg, #fff 34%, #ffeec0 50%, #fff 66%);
-    background-size: 260% 100%;
-    background-position: 130% 0;
-    -webkit-background-clip: text;
-    background-clip: text;
-    -webkit-text-fill-color: transparent;
-    color: transparent;
-    /*  text-shadow is painted from the glyph alpha and survives the clip, but it
-        reads muddy under transparent fill - drop-shadow on the box is cleaner. */
-    filter: drop-shadow(0 5px 20px rgba(0, 0, 0, 0.9));
-    animation: titleSheen 2.4s cubic-bezier(0.22, 0.61, 0.36, 1) 0.45s 1 forwards;
-  }
-
-  html:not(.low-end-mode) .carousel-slide.active .slide-title {
-    /*  The sweep carries its own shadow; keeping the h2's as well double-darkened
-        the glyph edges for the duration of the animation. */
-    text-shadow: none;
-  }
-}
-
-@keyframes titleSheen {
-  from { background-position: 130% 0; }
-  to   { background-position: -30% 0; }
-}
-
-/*  Long-title size steps. Set from JS by character count (see buildOne) because
- *  nothing else knows the string length before layout. Each step also tightens
- *  letter-spacing slightly - Bebas Neue is already condensed, and at a smaller
- *  size the wide tracking that suits a 6rem title starts to look loose.
- *
- *  Doubled-up selector (.slide-title.slide-title--long) on purpose: the mobile
- *  breakpoints further down the file all set a plain `.slide-title { font-size }`,
- *  and with equal specificity those later rules would win and silently disable
- *  the whole feature below 1024px. The mins are tuned to stay BELOW the mobile
- *  base of 2.5rem so a long title is never rendered larger than a short one. */
 .slide-title.slide-title--long {
   font-size: clamp(2.2rem, 6.2vw, 4.7rem);
   letter-spacing: 0.6px;
@@ -3054,117 +2543,212 @@ body {
   to { transform: scaleX(1); }
 }
 
-/*  The prev/next .carousel-arrow rules that sat here were removed: no markup or
-    script has created those buttons for a long time (the thumbnail rail and the
-    dots are the navigation), so they were parse weight for nothing. */
-
-/* Thumbnail rail
-   Sized against the VIEWPORT HEIGHT, not fixed pixels. Ten 82px thumbs plus
-   gaps and padding need ~936px of vertical space, which would demand a
-   985px-tall viewport at #hero's 95vh (1088px at the 86vh tablet size).
-   Almost no real device is that tall, so fixed sizing made the rail overflow
-   #hero and get sliced by its overflow:hidden. The min() calls cap the thumbs
-   at the intended design size on tall screens and shrink them below that. */
-.carousel-thumbs {
+/* Featured poster strip. Reserve the top and bottom of the hero for the
+   header and floating controls. Only the strip scrolls when space is tight. */
+#heroQueue {
   position: absolute;
-  right: 2.5%;
-  top: 50%;
-  transform: translateY(-50%);
+  z-index: 10;
+  top: max(85px,10%);
+  bottom: max(74px,8%);
+  right: 3%;
+  display: flex;
+  align-items: center;
+}
+#heroQueue[hidden] { display: none; }
+#carouselThumbs {
+  --poster-h: clamp(40px,min(7vh,8.7vh - 19px),132px);
+  position: relative;
+  max-height: 100%;
+  overflow: auto;
   display: flex;
   flex-direction: column;
-  gap: 0.65rem;
-  gap: min(0.65rem, 0.85vh);
-  padding: 0.7rem;
-  padding: min(0.7rem, 1vh);
-  background: rgba(8, 8, 18, 0.32);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 18px;
-  backdrop-filter: blur(18px) saturate(160%);
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
-  z-index: 10;
-  /* Last-resort guard: never taller than the hero it sits in. If a viewport
-     still cannot fit the rail, it scrolls internally instead of spilling. */
-  max-height: calc(100% - 2rem);
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  align-items: center;
+  gap: clamp(6px,.8vh,12px);
+  padding: 11px 12px;
+  border: 1px solid #ffecc02b;
+  border-radius: 22px;
+  background: linear-gradient(155deg,#27241f8c,#10111699 40%,#090910af);
+  box-shadow: inset 0 1px #fff1,0 10px 34px #0003;
   scrollbar-width: none;
-  -ms-overflow-style: none;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+  scroll-snap-type: y proximity;
+  scroll-padding-block: 8px;
 }
-
-.carousel-thumbs::-webkit-scrollbar {
-  display: none;
-}
-
-/* ── THUMBNAIL RAIL ITEMS ──
-   Premium pass over the old look, with the geometry untouched: the min() widths
-   and heights are what keep ten thumbs inside a 95vh hero (see the rail comment
-   above and carousel-fit-check.js), so only the finish changed.
-
-   What changed and why:
-     - inactive thumbs are dimmed but no longer desaturated to 0.7. Greying the
-       posters made the rail look broken rather than secondary; a straight
-       brightness drop reads as "not selected" and keeps the artwork legible.
-     - the active thumb gets a white ring plus a soft gold outer glow instead of
-       a flat gold border, which is what lifts it off the glass panel.
-     - transition is on the three properties that actually change rather than
-       `all`, so hovering the rail cannot trigger a layout-wide interpolation. */
+#carouselThumbs::-webkit-scrollbar { display: none; }
 .thumb {
-  /* Fixed values first as the fallback for engines without min() (older
-     Smart TV browsers), then the height-aware version overrides them. */
-  width: 58px;
-  height: 82px;
-  width: min(58px, 5.02vh);
-  height: min(82px, 7.1vh);
-  flex: 0 0 auto;
-  border-radius: 9px;
-  overflow: hidden;
+  flex: none;
+  position: relative;
+  height: var(--poster-h);
+  min-height: 0;
+  width: max(36px,calc(var(--poster-h)*.72));
+  border-radius: clamp(8px,.9vh,14px);
+  padding: 0;
+  border: 1px solid #ffffff38;
+  background: #17171e;
+  color: #f5d699;
+  font: 500 .78rem 'Outfit',sans-serif;
   cursor: pointer;
-  border: 2px solid transparent;
-  transition: transform 0.4s var(--ease-spring), opacity 0.3s ease, box-shadow 0.35s ease;
-  opacity: 0.5;
-  filter: brightness(0.72);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  scroll-snap-align: center;
+  opacity: .64;
+  transform: scale(.94);
+  transition: opacity .22s,transform .3s var(--glide),border-color .24s;
 }
-
-.thumb:hover,
-.thumb:focus-visible {
-  opacity: 0.88;
-  transform: scale(1.07);
-  filter: brightness(0.95);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
-  outline: none;
-}
-
-.thumb.active {
-  border-color: rgba(255, 255, 255, 0.92);
-  opacity: 1;
-  transform: scale(1.08);
-  filter: brightness(1);
-  box-shadow:
-    0 0 0 1px rgba(0, 0, 0, 0.5),
-    0 0 18px rgba(245, 197, 24, 0.35),
-    0 10px 28px rgba(0, 0, 0, 0.5);
-}
-
 .thumb img {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  border-radius: inherit;
+  pointer-events: none;
 }
-
-/* Below roughly 560px of viewport height the 7vh thumbs render under ~40px
-   tall and stop being recognisable as posters. Drop the rail rather than show
-   a row of unreadable slivers — the dot navigation still switches slides. */
-@media (max-height: 560px) {
-  .carousel-thumbs {
-    display: none;
+.thumb::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: calc(clamp(8px,.9vh,14px) + 3px);
+  border: 1px solid #f4d297;
+  opacity: 0;
+  transition: opacity .25s;
+}
+.thumb::after {
+  content: '';
+  position: absolute;
+  top: 34%;
+  left: -10px;
+  width: 3px;
+  height: 32%;
+  background: var(--gilt-fill);
+  border-radius: 4px;
+  transform: scaleY(0);
+  transition: transform .3s var(--glide);
+}
+#hero .thumb:hover, #hero .thumb:focus-visible {
+  opacity: 1;
+  transform: scale(1.02);
+}
+#hero .thumb[aria-current=true] {
+  opacity: 1;
+  border-color: #fff7e1;
+  box-shadow: 0 0 0 2px #1b1712,0 0 18px #f4be6338;
+  transform: none;
+}
+#hero .thumb[aria-current=true]::before { opacity: 1; }
+#hero .thumb[aria-current=true]::after { transform: scaleY(1); }
+#hero .thumb:focus-visible { outline-offset: 4px; }
+#posterHint {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+  right: calc(100% + 14px);
+  transform: translateY(-50%);
+  max-width: min(20vw,320px);
+  width: max-content;
+  align-items: center;
+  background: #0d0e14f2;
+  color: #fff9ee;
+  border-radius: 12px;
+  padding: .7rem 1rem;
+  font: 500 .95rem/1.35 'Outfit',sans-serif;
+  border: 1px solid #ffeac332;
+}
+#posterHint span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+  overflow: hidden;
+}
+#carouselThumbs img[hidden] { display: none; }
+#posterHint::before {
+  content: attr(data-number);
+  margin-right: .75rem;
+  padding-right: .75rem;
+  border-right: 1px solid #ffeac34d;
+  color: var(--gilt);
+  font-variant-numeric: tabular-nums;
+}
+@media(min-width:1025px) {
+  #posterHint:not([hidden]) { display: flex; animation: posterCaption .18s var(--glide); }
+}
+@keyframes posterCaption {
+  from { opacity: 0; transform: translate(6px,-50%); }
+}
+@media(min-width:769px) {
+  #hero .slide-content { width: 65%; max-width: 740px; }
+}
+@media(min-width:769px) and (max-width:1024px) {
+  #carouselThumbs { --poster-h: clamp(40px,min(6.15vh,7.7vh - 19px),84px); }
+}
+@media(max-width:768px) {
+  #heroQueue { right: 5%; top: calc(76px + env(safe-area-inset-top,0px)); bottom: auto; }
+  #carouselThumbs {
+    --poster-h: 48px;
+    gap: 8px;
+    max-height: 178px;
+    padding: 8px 10px;
+    border-radius: 17px;
   }
+  #hero .thumb { width: 36px; }
+  #hero .thumb::after { left: -9px; width: 2px; }
 }
-
-/* ═══════════════════════════════════════════════════════════════
+@media(max-width:768px) and (min-height:600px) and (max-height:759px) {
+  #hero #carouselThumbs { --poster-h: 44px; max-height: 114px; }
+  #hero .thumb { scroll-snap-align: start; }
+}
+@media(max-height:419px), (max-width:768px) and (max-height:599px) {
+  #heroQueue { display: none; }
+}
+@media(max-width:768px), (max-width:1024px) and (max-height:560px) {
+  html:not([data-mz-tv=true]) #main-content :is(.providers-controls,.uv-controls,.top10-arrow),
+  html:not([data-mz-tv=true]) .related-arrow { display: none !important; }
+}
+@media(min-width:2000px) {
+  #hero .slide-content { max-width: min(46vw,1380px); }
+  #hero .slide-title { font-size: min(6vw,12rem); }
+  #hero .slide-title--long { font-size: min(4.8vw,9rem); }
+  #hero .slide-title--xlong { font-size: min(4vw,7.5rem); }
+  #hero .slide-desc { font-size: clamp(1.2rem,.95vw,2rem); max-width: 35em; }
+  #hero .slide-meta, #hero .slide-actions > button { font-size: clamp(1rem,.95vw,2rem); }
+  #hero .slide-meta > span { font-size: inherit; }
+  #hero .slide-actions > button { min-height: 3em; }
+  #hero .slide-actions .hero-save { width: 3em; }
+}
+/*
    MAIN CONTENT SECTION
    ═══════════════════════════════════════════════════════════════ */
+
+/* Anchor offsets include the section's own padding. Leave room for the
+   fixed navigation on filter changes, deep links and Watchlist jumps. */
+#movies-section {
+  scroll-margin-top: calc(40px + env(safe-area-inset-top, 0px));
+}
+#upcoming {
+  scroll-margin-top: calc(80px + env(safe-area-inset-top, 0px));
+}
+#upcoming > .section-header::before { display: none; }
+#upcoming > .section-header .section-title h2,
+#movies-section #sectionHeading {
+  font-weight: 400;
+  line-height: 1.22;
+  letter-spacing: .055em;
+  overflow-wrap: anywhere;
+  -webkit-text-stroke: 0;
+  -webkit-text-fill-color: currentColor;
+  background: none;
+  filter: none;
+}
+#movies-section .section-sub { text-wrap: pretty; }
+@media (max-width: 768px) {
+  #movies-section { scroll-margin-top: calc(22px + env(safe-area-inset-top, 0px)); }
+  #movies-section .section-title { width: 100%; }
+  /* Reserve both edges of the horizontal scroller for the raised active
+     state and keyboard outline. Keep the active button inside the clip. */
+  #catTabs { padding-block: 6px; scroll-padding-inline: 4px; }
+  #catTabs .cat-tab { transform: none; white-space: nowrap; }
+  #catTabs .cat-tab:focus-visible { outline-offset: -3px !important; }
+}
 
 .main-content {
   padding: 4rem 4% 2.5rem;
@@ -5411,7 +4995,7 @@ html[data-mz-tv="true"] .cat-group-menu {
   font-family: 'Outfit', sans-serif;
   font-weight: 600;
   font-size: 0.94rem;
-  transition: all 0.3s var(--ease-smooth);
+  transition: color .18s, background-color .18s, border-color .18s, box-shadow .18s;
   z-index: 20;
   box-shadow:
     0 12px 36px rgba(0, 0, 0, 0.55),
@@ -5427,12 +5011,12 @@ html[data-mz-tv="true"] .cat-group-menu {
   display: none;
 }
 
-.modal-close:hover {
-  background: var(--gold);
-  border-color: var(--gold);
-  color: #0a0800;
-  transform: translateX(-5px);
-  box-shadow: 0 12px 32px rgba(245, 197, 24, 0.3);
+#modalBox .modal-close:hover,
+#modalBox .modal-close:focus-visible {
+  background: #211c15;
+  border-color: var(--gilt);
+  color: #ffe1a3;
+  box-shadow: 0 4px 16px #0005;
 }
 
 .modal-content-wrapper {
@@ -7841,12 +7425,12 @@ html[data-mz-tv="true"] .cat-group-menu {
 
 #toast {
   position: fixed;
+  pointer-events: none;
   bottom: 2rem;
   right: 2rem;
   background:
     linear-gradient(135deg, rgba(16, 16, 28, 0.98), rgba(10, 10, 20, 0.99));
-  border: 1px solid rgba(124, 58, 237, 0.28);
-  border-top-color: rgba(124, 58, 237, 0.4);
+  border: 1px solid rgba(236,197,127,.34);
   border-radius: 16px;
   padding: 0.9rem 1.5rem;
   font-size: 0.88rem;
@@ -8088,26 +7672,9 @@ html[data-mz-tv="true"] .cat-group-menu {
     padding: 0;
   }
 
-  .nav-logo-mark {
-    width: 2.28rem;
-    height: 2.28rem;
-    font-size: 0.86rem;
-    letter-spacing: 1.1px;
-  }
-
   .nav-logo-main {
     font-size: 1.42rem;
     letter-spacing: 2.4px;
-  }
-
-  .nav-logo-sub {
-    font-size: 0.53rem;
-    letter-spacing: 2.1px;
-    gap: 0.32rem;
-  }
-
-  .nav-logo-sub::after {
-    flex-basis: 16px;
   }
 
   /*  The wordmark yields the row to the field. A step rather than a transition:
@@ -8209,9 +7776,6 @@ html[data-mz-tv="true"] .cat-group-menu {
     margin-top: 68px;
   }
 
-  .carousel-thumbs {
-    display: none;
-  }
 
   .carousel-nav {
     bottom: 2.5%;
@@ -8345,31 +7909,9 @@ html[data-mz-tv="true"] .cat-group-menu {
     gap: 0.5rem;
   }
 
-  .nav-logo-mark {
-    width: 2.14rem;
-    height: 2.14rem;
-    font-size: 0.8rem;
-  }
-
   .nav-logo-main {
     font-size: 1.3rem;
     letter-spacing: 1.9px;
-  }
-
-  /*  The club line used to be the first piece of the lockup to go here: with a
-      full-width search field sharing the bar there was no room for a third line
-      of type. The field is a 36px token now, so the whole lockup fits with ~200px
-      to spare even at 320px — and the medallion plus a bare wordmark is a weaker
-      mark than the medallion + wordmark + rule the brand is actually drawn as.
-      It is still hidden while the field is open, via .mz-msearch-open above. */
-  .nav-logo-sub {
-    font-size: 0.5rem;
-    letter-spacing: 1.9px;
-    gap: 0.28rem;
-  }
-
-  .nav-logo-sub::after {
-    flex-basis: 12px;
   }
 
   .nav-search input {
@@ -8575,22 +8117,6 @@ html[data-mz-tv="true"] .cat-group-menu {
   .nav-logo-main {
     font-size: 1.16rem;
     letter-spacing: 1.3px;
-  }
-
-  .nav-logo-mark {
-    width: 1.95rem;
-    height: 1.95rem;
-    font-size: 0.7rem;
-    letter-spacing: 0.5px;
-  }
-
-  .nav-logo-sub {
-    font-size: 0.48rem;
-    letter-spacing: 1.5px;
-  }
-
-  .nav-logo-sub::after {
-    flex-basis: 10px;
   }
 
   .nav-search input {
@@ -11428,7 +10954,6 @@ html[data-mz-tv="true"] .cat-group-menu {
 
   /* Kill GPU-heavy effects entirely */
   #hero::before, #hero::after { display: none !important; }
-  .click-spark { display: none !important; }
 
   /* Remove ALL backdrop-filters on mobile (main lag cause).
      Nothing is re-enabled: #mzMobilePanel used to be excepted here, but the panel
@@ -11597,11 +11122,7 @@ html[data-mz-tv="true"] .cat-group-menu {
         and .low-end-mode; this is the third case that needs it. */
   #hero::before { display: none !important; }
 
-  /* 8. STOP INTERPOLATING A FILTER ON A FULL-BLEED IMAGE. .slide-bg is inset:-5%
-        — LARGER than the viewport — and carries brightness/saturate. The 12s
-        Ken-Burns transform and the brightness→brightness tween on slide change
-        re-rasterise that whole surface every frame. The filter VALUE stays, since
-        the hero text needs the contrast; only the animation of it goes. */
+  /* Keep full-bleed artwork static on limited devices. */
   .slide-bg, .carousel-slide.active .slide-bg {
     transition: none !important;
     animation: none !important;
@@ -11697,7 +11218,6 @@ html[data-mz-tv="true"] .cat-group-menu {
   transition-duration: 0s !important;
 }
 .low-end-mode #hero::before, .low-end-mode #hero::after { display: none !important; }
-.low-end-mode .click-spark { display: none !important; }
 .low-end-mode .movie-card::before, .low-end-mode .movie-card::after { display: none !important; }
 .low-end-mode .slide-gradient {
   /* Low-end mode drops the image brightness filter. Keep text legible on light posters. */
@@ -11850,9 +11370,9 @@ html[data-mz-tv="true"] .cat-group-menu {
    one composed object.
    ═══════════════════════════════════════════════════════════════ */
 /* Reserve this below-fold rail while its non-blocking stylesheet loads. */
-.providers-section { min-height: 336px; visibility: hidden; }
+.providers-section { min-height: 278px; visibility: hidden; }
 @media (max-width: 600px) {
-  .providers-section { min-height: 312px; }
+  .providers-section { min-height: 203px; }
 }
 
 .top10-section {
@@ -12795,6 +12315,7 @@ html[data-mz-tv="true"] .cat-group-menu {
 @media (max-width: 768px) {
   .nav-search .search-results-dropdown { top: 68px; }
   #navbar .nav-search.has-mic input { padding-right: 44px; }
+  #navbar:not(.mz-msearch-open) .nav-search { overflow: hidden; }
   #navbar .nav-search, #navbar.mz-msearch-open .nav-search {
     transition: opacity .15s ease;
   }
@@ -12833,4 +12354,549 @@ html[data-mz-tv="true"] .cat-group-menu {
 @media (max-width: 768px) and (min-height: 561px) and (max-height: 640px) {
   #hero { min-height: 0; height: calc(100svh - 134px - env(safe-area-inset-bottom, 0px)); }
   .slide-desc { -webkit-line-clamp: 2; line-clamp: 2; }
+}
+
+/* MovieZone cinema palette and featured-title controls */
+:root {
+  --gilt: var(--gold);
+  --gilt-fill: var(--grad-gold);
+  --rim: 1px solid rgba(255,255,255,.21);
+  --glide: cubic-bezier(.22,.75,.2,1);
+}
+html:not([data-mz-tv=true]) #navbar {
+  margin: 0 auto;
+  border: 0;
+  border-radius: 0;
+  width: 100%;
+  padding: 1.15rem 4%;
+  background: linear-gradient(#05060bea, #05060b99 50%, transparent);
+  box-shadow: none;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transition: background-color .24s ease;
+}
+html:not([data-mz-tv=true]) #navbar.scrolled,
+html:not([data-mz-tv=true]) #navbar.mz-msearch-open {
+  background-color: #090a10fa;
+  box-shadow: 0 1px rgba(255,255,255,.08);
+}
+#navbar::before, #navbar::after,
+#navbar .nav-install-btn::before, #navbar .nav-search::before { display: none; }
+.mz-monogram { width: 2.25rem; height: auto; flex: none; object-fit: contain; }
+#navbar .nav-logo-main, .footer-logo .nav-logo-main, #mzMobilePanel .mz-mp-name {
+  font-size: 1.66rem;
+  line-height: 1;
+  letter-spacing: .105em;
+  background: none;
+  -webkit-text-fill-color: #fff9ed;
+  color: #fff9ed;
+  filter: none;
+}
+#navbar .nav-links, #navbar .nav-links a.active {
+  background: none;
+  box-shadow: none;
+  border-color: transparent;
+}
+#navbar .nav-links::before {
+  top: auto;
+  bottom: -2px;
+  height: 2px;
+  background: linear-gradient(90deg,transparent 14%,var(--gilt) 14% 86%,transparent 86%);
+  box-shadow: none;
+  border: 0;
+}
+#navbar .nav-links a { font-weight: 500; color: #e7e6e3; }
+#navbar .nav-links a:hover, #navbar .nav-links a.active { color: #ffda94; }
+#navbar .search-icon {
+  color: #e3dfd3;
+  background: none;
+  box-shadow: none;
+}
+#navbar .nav-search input, #navbar .nav-install-btn, #navbar .nav-search-toggle {
+  background: rgba(12,13,19,.64);
+  color: #f6f4ef;
+  border: var(--rim);
+  box-shadow: none;
+}
+#navbar .nav-search input::placeholder { color: #b7b8c0; }
+#navbar .nav-install-btn { color: var(--gilt); }
+#navbar .nav-search input:focus, #navbar .nav-install-btn:hover,
+#navbar .nav-search-toggle:hover { border-color: var(--gilt); background: #14141b; }
+@media(min-width:1025px) and (max-width:1319px) {
+  html:not([data-mz-tv=true]) #navbar { padding-inline: 1.25%; }
+  #navbar .nav-logo-main { font-size: 1.36rem; }
+  .mz-monogram { width: 1.85rem; }
+}
+@media(max-width:1024px) {
+  html:not([data-mz-tv=true]) #navbar {
+    padding: max(10px,env(safe-area-inset-top,0px)) max(4%,env(safe-area-inset-right,0px)) 10px max(4%,env(safe-area-inset-left,0px));
+  }
+  #navbar .nav-logo-main { font-size: 1.5rem; }
+  .mz-monogram { width: 31px; }
+  .nav-search .search-results-dropdown { top: calc(68px + env(safe-area-inset-top,0px)); }
+}
+@media(min-width:769px) and (max-width:1024px) {
+  .nav-search .search-results-dropdown { top: calc(100% + 10px); }
+}
+
+/* A single dark edge under the copy keeps the centre of the artwork bright. */
+html:not([data-mz-tv=true]) #hero { margin-top: 0; }
+#hero .carousel-slide .slide-bg { filter: none; }
+@media (prefers-reduced-motion:no-preference) and (min-width:1025px) {
+  html:not(.low-end-mode):not([data-mz-tv=true]) #hero .active .slide-bg {
+    animation: revealArtwork 1.1s var(--glide);
+  }
+  @keyframes revealArtwork { from { transform: scale(1.035); } to { transform: none; } }
+}
+#hero .slide-gradient {
+  background: linear-gradient(90deg,#05060bef 0%,#05060baa 34%,transparent 74%,#05060b30),
+              linear-gradient(0deg,var(--bg),#03030aba 12%,transparent 54%,#04050a6b) !important;
+}
+#hero .slide-content { bottom: 19%; }
+#hero .slide-badge {
+  color: #ffda95;
+  font-size: .72rem;
+  letter-spacing: .21em;
+  font-weight: 600;
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  margin-bottom: 1rem;
+}
+.slide-badge::before {
+  content: '';
+  width: 34px;
+  height: 1px;
+  background: var(--gilt);
+}
+#hero .slide-badge-mark { width: 11px; height: 11px; color: var(--gilt); filter: none; }
+#hero .slide-title {
+  letter-spacing: .015em;
+  font-weight: 400;
+  margin-bottom: .52rem;
+  text-shadow: 0 4px 22px #0008;
+}
+#hero .slide-title-text { color: #fffbf3; -webkit-text-fill-color: currentColor; background: none; }
+#hero .slide-actions .hero-save { border-radius: 50%; }
+#hero .slide-meta { gap: .55rem .95rem; margin-bottom: 1rem; }
+#hero .slide-genres, #hero .slide-runtime {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #e7e5e2;
+  font-size: .9rem;
+  font-weight: 450;
+}
+.slide-year::before, .slide-genres::before {
+  content: '';
+  display: inline-block;
+  width: 3px;
+  height: 3px;
+  background: #dfcfac;
+  vertical-align: middle;
+  margin-right: .85rem;
+  border-radius: 50%;
+}
+#hero .slide-genres { gap: 0; }
+#hero .slide-quality {
+  font-size: .7rem;
+  color: #ffe0a6;
+  border-radius: 5px;
+  padding: .17rem .4rem;
+}
+#hero .slide-desc { padding-top: 0; color: #dedee0; max-width: 540px; }
+#hero .slide-actions > button, .modal-actions > button {
+  min-height: 48px;
+  border-radius: 999px;
+  font-family: 'Outfit', sans-serif;
+  transition: transform .24s var(--glide),background-color .2s,border-color .2s;
+}
+#hero .slide-actions .btn-play, .modal-actions .btn-play {
+  background: var(--gilt-fill);
+  color: #181108;
+  border: 0;
+  box-shadow: inset 0 1px #fff4,0 4px 14px #0004;
+  text-shadow: none;
+  filter: none;
+}
+.modal-actions .premium-play-btn::before, .modal-actions .premium-play-btn::after { content: none; }
+#hero .btn-info, .hero-save, .modal-actions :is(.btn-watchlist,.btn-download) {
+  color: #fff;
+  border: var(--rim);
+  background: #17181ec9;
+  box-shadow: none;
+}
+.hero-save {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 50px;
+  padding: 0;
+  cursor: pointer;
+}
+#hero .hero-save[aria-pressed=true], .modal-actions .btn-watchlist.active {
+  color: #ffdb98;
+  background: #352b1b;
+  border-color: var(--gilt);
+}
+.hero-save[aria-pressed=true] svg { fill: currentColor; }
+#hero button:focus-visible, .modal-actions button:focus-visible {
+  outline: 2px solid #ffe1a3;
+  outline-offset: 3px;
+}
+#heroControls[hidden] { display: none; }
+#heroControls {
+  bottom: 5%;
+  left: 5.5%;
+  flex-direction: row;
+  gap: 1.3rem;
+  transform: none;
+}
+.hero-count {
+  display: flex;
+  align-items: baseline;
+  gap: .48rem;
+  color: #acadb6;
+  letter-spacing: .06em;
+  font: 500 .82rem 'Outfit',sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.hero-count b { color: #ffdc9e; font-size: 1.12rem; font-weight: 600; }
+#heroPause:focus-visible {
+  margin: 0;
+  bottom: 100%;
+  width: auto;
+  height: auto;
+  clip: auto;
+  background: #101118;
+  color: #ffe4aa;
+  padding: .5rem 1rem;
+  border-radius: 12px;
+}
+#carouselDots { align-items: center; gap: .65rem; }
+#carouselDots .dot { min-height: 0; min-width: 0; height: 4px; border: 0; border-radius: 3px; transition: background-color .2s; }
+#carouselDots .dot.active::after { background: var(--gilt); box-shadow: none; inset: 0; }
+#carouselDots .dot { padding: 0; width: clamp(9px,1.15vw,20px); }
+#carouselDots .dot.active { width: 40px; background: #eabe775e; }
+#carouselDots .dot::before { inset: -12px -5px; }
+#hero.mz-held #carouselDots .dot.active { background: var(--gilt); }
+@media(min-width:769px) and (max-width:1024px) {
+  #heroControls { gap: 12px; }
+  #carouselDots { gap: 8px; }
+  #hero .slide-actions { gap: 8px; }
+  #hero .slide-actions button { padding-inline: .8rem; }
+}
+@media(max-width:1024px) {
+  #heroControls { left: 5%; bottom: 4%; }
+  #hero .slide-content { bottom: 16%; }
+}
+@media(max-width:768px) {
+  html:not([data-mz-tv=true]) #hero {
+    height: 80vh;
+    height: min(80svh,770px);
+    min-height: 494px;
+  }
+  #hero .slide-gradient {
+    background: linear-gradient(0deg,var(--bg) 1%,#03030af0 16%,#03030ac7 39%,#03030a69 63%,#03030a12 81%,#03030a80) !important;
+  }
+  #hero .slide-content { bottom: 55px; }
+  #hero .slide-title { font-size: clamp(2.8rem,12.8vw,4.5rem); }
+  #hero .slide-title--long { font-size: clamp(2.1rem,9.8vw,3.6rem); }
+  #hero .slide-title--xlong { font-size: clamp(1.95rem,8.6vw,2.9rem); }
+  #hero .slide-meta { gap: .4rem .6rem; margin-bottom: .85rem; }
+  #hero .slide-genres, #hero .slide-runtime { font-size: .8rem; }
+  .slide-year::before, .slide-genres::before { margin-right: .55rem; }
+  #hero .slide-badge { margin-bottom: .65rem; font-size: .66rem; }
+  #hero .slide-desc { font-size: .94rem; line-height: 1.48; margin-bottom: 1.35rem; }
+  #hero .slide-actions { gap: 9px; }
+  #hero .slide-actions button { min-height: 46px; padding-inline: .25rem; }
+  #hero .hero-save { width: 46px; }
+  #heroControls { width: 90%; bottom: 27px; gap: .6rem; }
+  #heroControls .hero-count { display: none; }
+  #carouselDots { width: 100%; gap: 6px; }
+  #carouselDots .dot, #carouselDots .dot.active { width: auto; height: 3px; flex: 1; }
+  #carouselDots .dot::before { inset: -13px -3px; }
+}
+@media(max-width:420px){
+
+  #hero .slide-actions button { gap: .34rem; font-size: .88rem; }
+}
+@media(max-width:360px) {
+  #hero .slide-runtime svg { display:none; }
+  #hero .slide-meta { column-gap: .48rem; }
+  #carouselDots { gap: 5px; }
+}
+@media(max-height:680px) and (min-width:769px){
+  #hero .slide-desc { -webkit-line-clamp:2; line-clamp:2; margin-bottom: 1rem; }
+  #hero .slide-title { font-size: clamp(2rem,9vh,4rem); }
+  #hero .slide-title--long { font-size: min(6vw,8vh); }
+  #hero .slide-title--xlong { font-size: min(4.5vw,7vh); }
+  #hero .slide-content { bottom: 88px; }
+  #heroControls { bottom: 18px; }
+}
+@media(max-height:560px) and (max-width:1024px) {
+  html:not([data-mz-tv=true]) #hero { height: 100svh; min-height: 298px; }
+  #hero .slide-title { font-size: clamp(1.45rem,8svh,2.4rem); margin-bottom: .45rem; }
+  #hero .slide-content { bottom: 47px; }
+  #heroControls { justify-content: space-between; }
+  #carouselDots { position: static; width: auto; flex: 1; max-width: 245px; }
+  #carouselDots .dot { flex: 1; }
+  #hero .slide-meta { margin-bottom: .6rem; }
+  #heroControls { bottom: 18px; }
+  #hero .slide-badge { display: none; }
+}
+@media(max-height:560px) and (max-width:768px) {
+  html:not([data-mz-tv=true]) #hero { height: calc(100svh - 60px - env(safe-area-inset-bottom,0px)); min-height: 260px; }
+}
+
+/* Shared card and navigation treatments */
+#main-content .section-title h2, #main-content .providers-heading, #main-content .uv-heading {
+  color: #faf6ee;
+  font: 650 clamp(1.25rem,2.12vw,2rem)/1.22 'Outfit',sans-serif;
+  letter-spacing: -.025em;
+  text-shadow: none;
+}
+#main-content .section-sub { color: #b1b3c0; line-height: 1.5; }
+#main-content .section-title-text { min-width: 0; }
+#main-content .card-gen { color: #a0a2b1; font-size: .76rem; }
+#main-content .card-sub { color: #c4c4cd; }
+#main-content .card-lang { color: #dcdde4; border-color: #ffffff29; }
+#main-content .card-poster { border: 1px solid #ffffff1a; border-radius: 12px; }
+#main-content .card-poster img { transition: transform .45s var(--glide),opacity .25s; }
+#main-content .mz-pager-cur, #top10-trending .top10-toggle-ind {
+  background: var(--gilt-fill);
+  color: #221707;
+  border-color: transparent;
+  box-shadow: none;
+}
+#main-content .mz-pager-btn { color: #e5e5eb; background: #101118; }
+#main-content .mz-pager-btn:hover { color: var(--gilt); }
+#top10-trending .top10-big {
+  animation: none;
+  filter: none;
+  -webkit-text-stroke-color: var(--gilt);
+}
+#top10-trending .top10-sub-b { background: var(--gilt-fill); box-shadow: none; }
+#top10-trending .top10-sub-b::before { animation: none; background: #794018; }
+#top10-trending .top10-play span { background: var(--gilt-fill); color: #1a1209; }
+#top10-trending .top10-big-num {
+  animation: none;
+  background: var(--gilt-fill);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-stroke: 0;
+}
+#top10-trending .top10-rank--outline { -webkit-text-stroke-color: #ecc57fb8; filter: none; }
+#top10-trending .top10-poster { border-radius: 13px; }
+#top10-trending .top10-name { font-weight: 600; }
+#navbar .search-results-dropdown {
+  background: #101118;
+  border: 1px solid #ebd6ac33;
+  box-shadow: 0 18px 52px #0009;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+#navbar .search-result-item { border-color: #ffffff0e; }
+#navbar .search-result-item:is(:hover,:focus-visible,.active) {
+  background: #28241e;
+  box-shadow: inset 3px 0 var(--gilt);
+}
+#navbar .search-result-info h4 { font-weight: 600; color: #faf6ee; }
+#navbar .search-result-info p { color: #bdbfc9; }
+#upcoming .upcoming-card { border-color: #ffffff1c; background: #101118; border-radius: 14px; }
+#upcoming .upcoming-title, .ud-title { color: #fff9ed; }
+.ud-actions .ud-btn { border-radius: 999px; min-height: 44px; }
+.ud-actions .ud-btn-trailer { background: var(--gilt-fill); color: #171109; box-shadow: none; }
+.ud-content .ud-genre-tag, .ud-actions .ud-btn-watchlist.active {
+  background: #e7c37814;
+  color: #f5dba6;
+  border-color: #e7c37840;
+}
+#modalBox .modal-actions > button { min-height: 46px; }
+#modalBox .modal-title, .ud-content .ud-title { overflow-wrap: anywhere; text-wrap: balance; }
+#about-moviezone { border-top: 1px solid #ffffff14; }
+#about-moviezone a { color: #f0d199; }
+#about-moviezone h2, #about-moviezone h3 { color: #faf6ee; font-weight: 600; }
+footer.site-footer { background: linear-gradient(180deg,#101118,#07080d); margin-top: 0; }
+footer.site-footer::before { background: linear-gradient(90deg,transparent,#e6bb734d,transparent); }
+@media (hover:hover) and (pointer:fine) {
+  #main-content .movie-card:hover .card-poster { border-color: #ecc57f99; }
+  #main-content .movie-card:hover .card-title { color: #ffdc9d; }
+  #main-content .movie-card:hover .card-poster img { transform: scale(1.045); }
+}
+@media (max-width:768px) {
+  #main-content .section-header { margin-bottom: 1rem; }
+  #main-content .card-gen { font-size: .72rem; }
+  #movies-section .section-title h2 { font-size: 1.28rem; }
+  #main-content .section-sub { font-size: .82rem; }
+  #main-content .section-title { gap: .72rem; }
+}
+@media (max-width:375px) {
+  #main-content .providers-heading { font-size: 1.08rem; gap: .56rem; }
+}
+#main-content .providers-heading { -webkit-text-fill-color: #f7f4ec; filter: none; }
+#main-content .providers-heading::before { background: var(--gilt); animation: none; box-shadow: none; }
+#catTabs .cat-tab.active, #catTabs .cat-tab:hover {
+  color: #ffe2af;
+  border-color: #edc68680;
+  background: #282015;
+  box-shadow: none !important;
+}
+#catTabs .cat-tab::before { background: none; }
+.movie-card .card-quality, .movie-card .card-fresh, .movie-card .card-hot, .movie-card .card-dubbed {
+  background: #090b11df;
+  color: #fff4df;
+  border: 1px solid #fff2;
+  border-radius: 5px;
+  letter-spacing: .07em;
+  animation: none;
+  box-shadow: none;
+}
+.movie-card .card-fresh { color: #271907; background: #f4d396; }
+.movie-card .card-hot { color: #ffbe9b; }
+.movie-card .card-dubbed { color: #f6d69f; }
+#main-content .card-title { font-weight: 600; }
+#modalBox .modal-title { color: #fff9ee; -webkit-text-fill-color: currentColor; }
+#modalBox .modal-close { border: var(--rim); background: #0c0d13dc; }
+#modalBox .modal-desc { color: #d0d0d9; line-height: 1.6; }
+#modalBox .modal-badge-rating { color: var(--gilt); border-color: #ebc58047; background: #edc57e12; }
+@media(max-width:768px) {
+  .mz-tabbar { background: #0a0b11; border-color: #fff2; padding-top: 5px; }
+  .mz-tab { color: #a6a6b3; font-weight: 500; transition: color .18s; }
+  .mz-tab.active { color: #ffda96; }
+  .mz-tab.active::before { top: -5px; background: var(--gilt); width: 34px; margin-left: -17px; }
+  .mz-tab svg { transition: transform .2s var(--glide); }
+  .mz-tab.active svg { transform: translateY(-2px); }
+}
+@media (prefers-reduced-motion:no-preference) {
+  html:not([data-mz-tv=true]) .carousel-slide {
+    transition: opacity .44s ease, visibility 0s linear .44s;
+  }
+  html:not([data-mz-tv=true]) .carousel-slide.active {
+    transition: opacity .44s ease;
+  }
+  html:not([data-mz-tv=true]) #hero .slide-content {
+    transition: transform .45s var(--glide),opacity .32s ease;
+    transform: translateY(min(12px,1.45vh));
+  }
+  html:not([data-mz-tv=true]) #hero .active .slide-content {
+    transition-delay: .12s;
+    transform: none;
+  }
+  html.low-end-mode:not([data-mz-tv=true]) .carousel-slide {
+    transition-duration: .26s !important;
+  }
+  html.low-end-mode:not([data-mz-tv=true]) .carousel-slide.active {
+    transition: opacity .26s ease !important;
+  }
+  #hero .hero-save svg { transition: transform .22s var(--glide); }
+  .hero-save[aria-pressed=true] svg { transform: scale(1.12); }
+  #hero button:active, .modal-actions button:active, .mz-tab:active svg { transform: scale(.96); }
+}
+@media (hover:hover) and (pointer:fine) {
+  #hero button:hover, .modal-actions button:hover { border-color: var(--gilt); transform: translateY(-2px); }
+  #hero .btn-play:hover, .modal-actions .btn-play:hover { background: #ffe1a4; }
+  #hero .slide-actions button:active, .modal-actions button:active { transform: scale(.97); }
+}
+@media (prefers-reduced-motion:reduce) {
+  html body *, html body *::before, html body *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+#hero .slide-badge .slide-quality {
+  margin-left: .3rem;
+  letter-spacing: .08em;
+  font-size: .65rem;
+}
+#hero .slide-meta { flex-wrap: nowrap; }
+#hero .slide-genres {
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#hero .slide-rating, #hero .slide-runtime, #hero .slide-year { flex: none; }
+#hero .slide-runtime { gap: .35rem; }
+#hero .slide-actions > button { white-space: nowrap; }
+#hero .slide-rating svg, #main-content .card-star { color: var(--gilt); }
+#hero .slide-desc:empty { display: none; }
+#hero .slide-actions .hero-save { aspect-ratio: 1; padding: 0; }
+#hero .slide-actions .btn-play::before, #hero .slide-actions .btn-play::after { content: none; }
+#navbar .search-icon { border: 0; }
+#movies-section .section-title .title-line, #upcoming .section-title .title-line {
+  background: var(--gilt);
+  box-shadow: none;
+  width: 4px;
+}
+#movieGrid .movie-card { margin-top: 10px; }
+#modalBox .modal-genres-row .genre-tag {
+  background: #f6d89b0d;
+  color: #eedbb3;
+  border-color: #f6d89b40;
+}
+#playBigBtn { background: var(--gilt-fill); border-color: #fff4ca; box-shadow: 0 6px 24px #0005; }
+#playBigBtn svg path { fill: #181108; }
+@media(max-width:768px) {
+  #main-content .card-title { font-size: .87rem; }
+  #main-content .card-sub { font-size: .74rem; }
+  #modalBox .modal-title { font-size: clamp(1.9rem,7vw,2.6rem); }
+  #modalBox .modal-desc { font-size: .94rem; }
+}
+@media(max-height:560px) and (max-width:1024px) {
+  #hero .slide-badge { display: inline-flex; margin-bottom: .2rem; }
+  #hero .slide-title { font-size: clamp(1.4rem,7svh,2rem); }
+}
+@media(max-height:360px) and (max-width:768px) {
+  #hero .slide-badge { display:none; }
+  #hero .slide-title { margin-bottom: .22rem; font-size: 1.36rem; }
+  #hero .slide-meta { margin-bottom: .36rem; }
+  #hero .slide-content { bottom: 45px; }
+  #heroControls { bottom: 18px; }
+}
+@media (max-width:768px) and (min-height:481px) and (max-height:560px) {
+  #hero .slide-desc { -webkit-line-clamp: 2; line-clamp: 2; margin-bottom: 1rem; }
+}
+@media (max-width:768px) and (min-height:561px) and (max-height:640px) {
+  #hero .slide-desc { margin-bottom: 1rem; }
+  #hero .slide-title--xlong { font-size: clamp(1.7rem,8vw,2.5rem); }
+}
+
+@media(max-width:320px) {
+  #navbar .nav-logo-main, .footer-logo .nav-logo-main { font-size: 1.18rem; }
+  #navbar .mz-monogram { width: 26px; }
+  #hero .slide-actions { gap: 6px; }
+  #hero .slide-actions button { font-size: .8rem; }
+  #hero .slide-actions button svg { width: 16px; }
+  #hero .slide-badge { letter-spacing: .12em; }
+  #hero .slide-badge::before { width: 16px; }
+}
+
+@media(max-width:279px) {
+  #hero .slide-actions .btn-play svg, #hero .slide-actions .btn-info svg { display: none; }
+  #hero .slide-actions .btn-play, #hero .slide-actions .btn-info { min-width: 0; font-size: .75rem; }
+  #hero .slide-content { left: 4%; right: 4%; }
+  #hero .slide-badge { letter-spacing: .06em; font-size: .59rem; }
+  #hero .slide-meta { gap: .36rem; }
+  #hero .slide-desc { -webkit-line-clamp: 2; line-clamp: 2; }
+  #navbar .nav-logo-main { font-size: 1rem; }
+  #navbar .mz-monogram { width: 21px; }
+  .mz-tab { font-size: .6rem; }
+}
+@media(max-height:490px) and (max-width:320px) {
+  #hero .slide-badge { display: none; }
+}
+@media(max-width:768px) and (min-height:600px) and (max-height:759px) {
+  html:not([data-mz-tv=true]) #hero { min-height: calc(514px + env(safe-area-inset-top,0px)); }
+}
+@media(max-width:768px) and (min-height:760px) and (max-height:850px) {
+  html:not([data-mz-tv=true]) #hero { min-height: calc(584px + env(safe-area-inset-top,0px)); }
+}
+@media(max-width:768px) and (min-height:600px) and (max-height:850px) {
+  #hero .slide-desc { -webkit-line-clamp: 2; line-clamp: 2; }
+  #hero .slide-title { font-size: clamp(2.65rem,11vw,3.3rem); }
+  #hero .slide-title--long, #hero .slide-title--xlong { font-size: clamp(1.85rem,8vw,2.7rem); }
 }

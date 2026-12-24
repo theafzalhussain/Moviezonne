@@ -333,7 +333,7 @@ function fakeKv() {
     /*  The Worker's selector is link[rel="preload"][as="image"], which also
      *  matches /moviezone-logo.webp. Rewriting that would 404 the nav and loader
      *  logo - the href guard in rewriteHeroPreload() is what prevents it. */
-    assert.ok(live.body.includes('href="/moviezone-logo.webp"'),
+    assert.ok(live.body.includes('href="/moviezone-logo.webp?v=3"'),
       'the 7 KB local logo preload was rewritten or dropped');
   });
 

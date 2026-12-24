@@ -466,3 +466,32 @@
 .cz-i-desi{--cz-i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 2l7 7-7 7-7-7z'/%3E%3Cpath d='M12 2v14M5 9h14'/%3E%3Cpath d='M12 16c-1.5 1.8 1.5 3.2 0 5.5'/%3E%3C/svg%3E")}
 .cz-i-superhero{--cz-i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z'/%3E%3Cpath d='M13 7l-3 5h4l-3 5'/%3E%3C/svg%3E")}
 .cz-i-latest{--cz-i:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z'/%3E%3Cpath d='M19 3v4M17 5h4M5 17v4M3 19h4'/%3E%3C/svg%3E")}
+
+/* Size the rail around the artwork and keep room for the two navigation controls. */
+.providers-section { padding-block: 2.25rem 1rem; }
+.providers-section .providers-header { align-items: center; margin-bottom: .75rem; }
+.providers-section .providers-header > div:first-child::after {
+  background: linear-gradient(90deg,#ecc57f42,transparent);
+}
+.providers-section .providers-arrow {
+  color: #f7f1e5;
+  background: #13141b;
+  border-color: #ffffff26;
+  box-shadow: none;
+}
+.providers-section .providers-arrow:not(:disabled):hover { border-color: var(--gold); color: var(--gold); }
+.providers-section .provider-card {
+  border-radius: 14px;
+  transition: transform .28s var(--glide),border-color .24s;
+}
+.providers-section .provider-card::before { opacity: .55; }
+@media(max-width:600px) {
+  .providers-section { padding: 1.15rem 4% .25rem; }
+  .providers-section .providers-header { gap: .45rem; margin-bottom: .4rem; }
+  .providers-section .providers-rail { gap: 10px; padding: 6px 0 10px; }
+  .providers-section .providers-rail > li { flex-basis: clamp(132px,40vw,176px); }
+  .providers-section .provider-card { height: 104px; padding: .75rem; }
+  .providers-section .provider-logo { width: 100%; min-width: 0; }
+  .providers-section .provider-card .provider-logo img { max-width: 100%; object-fit: contain; }
+  .providers-section .providers-arrow { width: 40px; height: 40px; }
+}

@@ -275,7 +275,14 @@
 // navigation response independent of slow Cache Storage reads.
 // v184: smaller deferred scripts, resilient storage and quicker feed navigation.
 // v185: touch layouts, inline sharing and lighter grid rendering.
-const CACHE_NAME = 'moviezone-v185';
+// v186: featured controls, direct bookmarks and cinema layout.
+// v187: category anchors and player recovery.
+// v188: featured queue and shared cinema styles.
+// v189: shared gold monogram and vertical featured rail.
+// v190: keep one brand mark across cached and current navigation.
+// v191: scrollable featured posters.
+// v192: official Hindi movie trailers and watch page hover contrast.
+const CACHE_NAME = 'moviezone-v192';
 const RUNTIME_CACHE = 'moviezone-runtime-v180';
 const RUNTIME_CACHE_MAX_ENTRIES = 128;
 
@@ -429,7 +436,7 @@ const NETWORK_TOO_SLOW = Symbol('network-too-slow');
  *      in <head> and used by both the loader and the nav logo. Half a megabyte was
  *      being fetched and stored so that a file nobody asks for would be available
  *      offline.
- *    • /icon-512.png?v=2  (237 KB)  and  /apple-touch-icon.png?v=2  (38 KB)
+ *    • /icon-512.png?v=3  (237 KB)  and  /apple-touch-icon.png?v=3  (38 KB)
  *      moved to OPTIONAL_ASSETS. These are install/home-screen artwork read by the
  *      OS from manifest.json, not resources the offline shell renders. Being
  *      opportunistic costs nothing real: they are still cached, just not in front
@@ -450,14 +457,15 @@ const STATIC_ASSETS = [
    *  instead of the shell. '/' is the same document, answered 200 directly. */
   '/',
   '/tv-mode.min.css?v=1.6',
-  '/moviezone.min.css?v=9.28',
+  '/moviezone.min.css?v=9.35',
   '/tv-mode.min.js?v=2.0',
   '/search-engine.min.js?v=2.1',
-  '/moviezone.min.js?v=18.1',
+  '/moviezone.min.js?v=18.8',
   '/tv-perf.min.js?v=1',
   '/manifest.json',
-  '/icon-192.png?v=2',
-  '/favicon-32.png?v=2',
+  '/icon-192.png?v=3',
+  '/favicon-32.png?v=3',
+  '/moviezone-logo.webp?v=3',
   // Self-hosted fonts (were Google Fonts). These are on the critical render
   // path for the hero title, so an offline or flaky-network visit must not fall
   // back to a system face and reflow the page.
@@ -471,9 +479,9 @@ const OPTIONAL_ASSETS = [
   // Install / home-screen artwork. The OS reads these from manifest.json when the
   // user installs; they are never part of a rendered page, so they have no reason
   // to sit in front of a first paint. 275 KB between them.
-  '/icon-512.png?v=2',
-  '/apple-touch-icon.png?v=2',
-  '/providers.css?v=12',
+  '/icon-512.png?v=3',
+  '/apple-touch-icon.png?v=3',
+  '/providers.css?v=13',
   '/provider-netflix.svg',
   '/provider-prime.svg',
   '/provider-jiohotstar.png',
@@ -497,7 +505,7 @@ const OPTIONAL_ASSETS = [
   // The Cinematic Universe rail on the homepage. Both are optional for the same
   // reason the catalogue above is: the row is below the fold and built lazily, so
   // a 404 on either must not be able to fail the whole service-worker install.
-  '/universes.css?v=6',
+  '/universes.css?v=7',
   '/universes-rail.js?v=6',
   // pwa-install.min.js moved off the critical path: index.html no longer ships a
   // <script> tag for it, it is injected on idle / on demand. Still worth having
@@ -899,8 +907,8 @@ self.addEventListener('push', event => {
   const title = data.title || 'MovieZone';
   const options = {
     body: data.body || 'A new movie update is available.',
-    icon: data.icon || '/icon-192.png?v=2',
-    badge: data.badge || '/icon-192.png?v=2',
+    icon: data.icon || '/icon-192.png?v=3',
+    badge: data.badge || '/icon-192.png?v=3',
     tag: data.tag || `moviezone-${Date.now()}`,
     renotify: Boolean(data.tag),
     vibrate: [200, 100, 200],

@@ -13,7 +13,7 @@
 <script>(function(){try{var n=navigator,u=n.userAgent||'',t=/\b(?:smart-?tv|smarttv|googletv|android\s*tv|appletv|tvos|crkey|roku|web0?s|tizen|vidaa|hbbtv|netcast|viera|bravia|aquos)\b|\bAFT[A-Z0-9]/i.test(u),m=!t&&/Mobi|Android|iPhone|iPad/i.test(u),l=(n.deviceMemory&&n.deviceMemory<4)||(n.hardwareConcurrency&&n.hardwareConcurrency<4),r=false;try{r=window.matchMedia('(prefers-reduced-motion: reduce)').matches}catch(e){}if(m||l||r)document.documentElement.classList.add('low-end-mode')}catch(e){}})();</script>
 <link rel="preconnect" href="https://image.tmdb.org">
 
-<link rel="stylesheet" href="/moviezone.min.css?v=9.28">
+<link rel="stylesheet" href="/moviezone.min.css?v=9.35">
 <!--MZ_PERF_HEAD-->
 <link rel="preload" as="image" media="(max-width: 767px) and (orientation: portrait)" href="https://image.tmdb.org/t/p/w780/jzPwsojjFStf5lR5Nm07w2hH56G.jpg" fetchpriority="high">
 <link rel="preload" as="image" media="(max-width: 1024px) and (min-width: 768px), (max-width: 1024px) and (orientation: landscape)" href="https://image.tmdb.org/t/p/w780/tXNt66khUBZcusc22INKCeGRr4l.jpg" fetchpriority="high">
@@ -24,11 +24,11 @@
 
 <link rel="stylesheet" href="/tv-mode.min.css?v=1.6" media="print" onload="this.media='all';this.onload=null">
 
-<link rel="preload" href="/moviezone-logo.webp" as="image" type="image/webp" fetchpriority="high">
+<link rel="preload" href="/moviezone-logo.webp?v=3" as="image" type="image/webp" fetchpriority="high">
 <link rel="preload" href="/fonts/outfit-latin-var.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/bebas-neue-latin-400.woff2" as="font" type="font/woff2" crossorigin>
 
-<link rel="preload" href="/moviezone.min.js?v=18.1" as="script">
+<link rel="preload" href="/moviezone.min.js?v=18.8" as="script">
 
 <style id="mz-fonts">
 @font-face{font-family:'Outfit';font-style:normal;font-weight:300 900;font-display:swap;src:url(/fonts/outfit-latin-var.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
@@ -117,8 +117,8 @@
       "logo": {
         "@type": "ImageObject",
         "@id": "https://moviezone.dev/#logo",
-        "url": "https://moviezone.dev/icon-512.png",
-        "contentUrl": "https://moviezone.dev/icon-512.png",
+        "url": "https://moviezone.dev/icon-512.png?v=3",
+        "contentUrl": "https://moviezone.dev/icon-512.png?v=3",
         "width": 512,
         "height": 512,
         "caption": "MovieZone"
@@ -273,8 +273,8 @@
   ]
 }
 </script>
-<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=2">
-<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=2">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=3">
+<link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png?v=3">
 <!-- ════════════════════════════════════════════════════════════════════
      RESOURCE HINTS — playback providers only.
      The first-paint origins, the stylesheets and the script preloads were
@@ -439,7 +439,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="MovieZone">
-<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=2">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
 
 <!-- ════════════════════════════════════════════════════════════════════
      The stylesheets and script preloads that used to live here now sit in the
@@ -1034,11 +1034,16 @@ html.mz-ad-native-off .mz-ad-slot{display:none}
 </script>
 </head>
 <body> 
+<noscript><style>#mz-loader{display:none}</style></noscript>
 <div id="mz-loader" role="status" aria-label="Loading MovieZone">
   <div class="mz-loader-brand">
     <div class="loader-icon" aria-hidden="true">
       <span class="loader-ring"></span>
-      <span class="nav-logo-mark">MZ</span>
+      <svg class="mz-monogram" width="38" height="34" viewBox="0 0 40 34" fill="none" aria-hidden="true">
+        <defs><linearGradient id="mz-gilt" x2=".75" y2="1"><stop stop-color="#fff1bd"/><stop offset=".57" stop-color="#ebc373"/><stop offset="1" stop-color="#b8853e"/></linearGradient></defs>
+        <path fill="url(#mz-gilt)" d="M1 32V2h6l13 15L33 2h6v30h-7V13L20 27 8 13v19z"/>
+        <path fill="#ffdf98" d="M12 22l6 7-6 3z"/>
+      </svg>
     </div>
     <div class="loader-text" aria-hidden="true">
       <span class="loader-text-main">MOVIEZONE</span>
@@ -1055,11 +1060,9 @@ html.mz-ad-native-off .mz-ad-slot{display:none}
 <nav id="navbar" role="navigation" aria-label="Main navigation">
   <div class="nav-brand">
     <a class="nav-logo" href="#" aria-label="MovieZone home">
-      <img class="nav-logo-tv" src="/moviezone-logo.webp" alt="MovieZone - Watch Movies Online Free" width="40" height="40" fetchpriority="high" decoding="async">
-      <span class="nav-logo-mark">MZ</span>
+      <img class="mz-monogram" src="/moviezone-logo.webp?v=3" width="38" height="34" alt="">
       <span class="nav-logo-copy">
         <span class="nav-logo-main">MOVIEZONE</span>
-        <span class="nav-logo-sub">Cinema Club</span>
       </span>
     </a>
   </div>
@@ -1087,7 +1090,7 @@ html.mz-ad-native-off .mz-ad-slot{display:none}
     <span class="search-icon">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
     </span>
-    <input type="text" id="searchInput" placeholder="Search for movies, shows..." autocomplete="off" aria-label="Search movies, web series, anime on MovieZone" role="searchbox">
+    <input type="text" id="searchInput" placeholder="Search titles" autocomplete="off" aria-label="Search movies, web series, anime on MovieZone" role="searchbox">
     <!-- Hint, not a control: the label is rewritten to ⌘ K on Apple platforms by
          initSearchShortcut(), which also binds the shortcut. -->
     <kbd class="nav-kbd" id="navSearchKbd" aria-hidden="true">Ctrl K</kbd>
@@ -1116,10 +1119,15 @@ html.mz-ad-native-off .mz-ad-slot{display:none}
 <section id="hero" aria-label="Featured Movies Carousel">
   <h1 class="visually-hidden">MovieZone – Watch Free Movies, Web Series & Anime Online in HD & 4K</h1>
   <div class="carousel-track" id="carouselTrack"><!--MZ_HERO_SLIDE--><div class="carousel-slide active" data-mz-hero-ssr aria-hidden="true"><div class="slide-bg"><picture><source media="(max-width: 767px) and (orientation: portrait)" srcset="https://image.tmdb.org/t/p/w780/jzPwsojjFStf5lR5Nm07w2hH56G.jpg"><source media="(max-width: 1024px)" srcset="https://image.tmdb.org/t/p/w780/tXNt66khUBZcusc22INKCeGRr4l.jpg"><source media="(min-width: 1025px)" srcset="https://image.tmdb.org/t/p/w1280/tXNt66khUBZcusc22INKCeGRr4l.jpg"><img class="slide-bg-img" src="https://image.tmdb.org/t/p/w1280/tXNt66khUBZcusc22INKCeGRr4l.jpg" alt="" width="1280" height="720" fetchpriority="high" decoding="async" draggable="false"></picture></div><div class="slide-gradient"></div></div><!--/MZ_HERO_SLIDE--></div>
-  <div class="carousel-nav">
+  <div class="carousel-nav" id="heroControls" role="group" aria-label="Featured titles" hidden>
+    <span class="hero-count" aria-hidden="true"><b id="heroPosition">01</b> / <span id="heroTotal"></span></span>
     <div class="carousel-dots" id="carouselDots"></div>
+    <button id="heroPause" class="visually-hidden" type="button" aria-label="Pause slideshow">Pause slideshow</button>
   </div>
-  <div class="carousel-thumbs" id="carouselThumbs"></div>
+  <div id="heroQueue" hidden>
+    <span id="posterHint" aria-hidden="true" hidden><span></span></span>
+    <div class="carousel-thumbs" id="carouselThumbs" role="group" aria-label="Featured posters"></div>
+  </div>
 </section>
 
 <!-- ── TOP 10 TRENDING (premium, numbered — live from TMDB) ──
@@ -1144,8 +1152,8 @@ html.mz-ad-native-off .mz-ad-slot{display:none}
   <div class="continue-watching-grid" id="continueWatchingGrid"></div>
 </section>
 
-<link rel="stylesheet" href="/providers.css?v=12" media="print" onload="this.media='all'">
-<noscript><link rel="stylesheet" href="/providers.css?v=12"></noscript>
+<link rel="stylesheet" href="/providers.css?v=13" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="/providers.css?v=13"></noscript>
 <section id="top-providers" class="providers-section" aria-labelledby="providersHeading">
   <div class="providers-header">
     <div>
@@ -1293,7 +1301,7 @@ html.mz-ad-native-off .mz-ad-slot{display:none}
      in front of it any more, so this rail and the SSR deep links are the only way
      in. Only the header and skeletons ship; universes-rail.js builds the tiles,
      and that file and universes.css carry the full reasoning. -->
-<link rel="stylesheet" href="/universes.css?v=6" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="/universes.css?v=7" media="print" onload="this.media='all'">
 <noscript><style>#cinematic-universes{display:none}</style></noscript>
 <section id="cinematic-universes" class="uv-section" aria-labelledby="uvHeading">
   <div class="uv-header">
@@ -1741,10 +1749,9 @@ html.mz-ad-native-off .mz-ad-slot{display:none}
   <div class="footer-inner">
     <div class="footer-brand">
       <a class="nav-logo footer-logo" href="/" aria-label="MovieZone - Go to homepage">
-        <span class="nav-logo-mark">MZ</span>
+        <img class="mz-monogram" src="/moviezone-logo.webp?v=3" width="38" height="34" alt="">
         <span class="nav-logo-copy">
           <span class="nav-logo-main">MOVIEZONE</span>
-          <span class="nav-logo-sub">Cinema Club</span>
         </span>
       </a>
       <p class="footer-desc">Your ultimate premium destination for movies and shows in HD, 4K quality. Watch in Hindi, English and all regional languages. Stream Bollywood, Hollywood, South Indian, Korean drama, anime and more for free.</p>
@@ -1950,12 +1957,12 @@ html.mz-ad-native-off .mz-ad-slot{display:none}
 </div>
 
 <!-- â”€â”€ TOAST â”€â”€ -->
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <!-- Root-absolute bundle URLs support nested detail routes. -->
 <script src="/tv-mode.min.js?v=2.0" defer></script>
 <script src="/search-engine.min.js?v=2.1" defer></script>
-<script src="/moviezone.min.js?v=18.1" defer></script>
+<script src="/moviezone.min.js?v=18.8" defer></script>
 <script src="/tv-perf.min.js?v=1" defer></script>
 <script src="/mz-pwa.min.js?v=1" defer></script>
 <script src="/collections-hub.min.js?v=1" defer></script>

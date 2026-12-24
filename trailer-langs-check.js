@@ -100,6 +100,37 @@ check('the SSR list matches the client list exactly',
   (ssr.match(/include_video_language: '([^']+)'/) || [])[1] === declared,
   'the two surfaces would disagree about which trailers exist');
 
+// Run the actual movie selector against mixed-language TMDB responses.
+const selector = js.match(/function officialHindiTrailers\([^\n]+[\s\S]*?\n\}/);
+const selectTrailers = require('node:vm').runInNewContext('(' + selector[0] + ')');
+const trailer = { site: 'YouTube', type: 'Trailer', official: true, key: 'HindiOne123',
+  iso_639_1: 'hi', name: 'Official Trailer' };
+function movieQueue(...overrides) {
+  const results = overrides.map(fields => ({ ...trailer, ...fields }));
+  return selectTrailers({ id: 42, videos: { results } }, '42').map(v => v.key).join(',');
+}
+check('only the requested movie can supply its own trailer',
+  !selectTrailers({ id: 7, videos: { results: [trailer] } }, 42).length &&
+  !selectTrailers({ id: 42, videos: { id: 7, results: [trailer] } }, 42).length);
+check('official Hindi trailers are ranked and retries stay Hindi and unique',
+  movieQueue({ key: 'HindiTwo123' }, { iso_639_1: 'en', key: 'English1234' },
+    { name: 'Official Hindi Trailer' }, { key: 'HindiTwo123' }) === 'HindiOne123,HindiTwo123');
+check('Hindi language labels can identify otherwise untagged trailers',
+  ['Hindi Dubbed Trailer', 'Official Trailer (Hindi)', 'हिंदी ट्रेलर', 'हिन्दी ट्रेलर'].every(
+    name => movieQueue({ iso_639_1: null, name }) === trailer.key));
+check('India, unknown languages and other audio tracks are insufficient',
+  !movieQueue({ iso_639_1: null, iso_3166_1: 'IN' }, { iso_639_1: 'ta' }, { iso_639_1: 'en' },
+    { name: 'Tamil Trailer' }, { name: 'Official Trailer (English)' }, { name: 'Hindi & Telugu Trailer' }));
+check('subtitles and misleading videos do not qualify as Hindi trailers',
+  !['Trailer with Hindi Subtitles', 'Hindi Subbed Trailer', 'हिंदी उपशीर्षक', 'Hindi Trailer Reaction',
+    'Concept Trailer', 'Fan-made Hindi Trailer', 'Hindi Teaser', 'Unofficial Trailer'].some(
+    name => movieQueue({ name })));
+check('unverified, malformed and non-trailer videos never enter the queue',
+  !movieQueue({ official: false }, { official: 'true' }, { key: 'bad/key' },
+    { type: 'Teaser' }, { type: 'Clip' }, { site: 'Vimeo' }));
+check('missing trailer data yields an empty queue',
+  !selectTrailers({ id: 42 }, 42).length && !selectTrailers(null, 42).length);
+
 /*  Shipped bundle, because the browser runs that one. */
 check('the fix is in the minified bundle',
   min.includes('include_video_language'),

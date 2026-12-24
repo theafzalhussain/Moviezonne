@@ -92,6 +92,9 @@ const TV = {
 };
 
 const movieHtml = seo.renderWatchPage(MOVIE, 'movie', {});
+check('movie default avoids VidRift and explicit server links retain their indices',
+  !movieHtml.includes('<iframe src="https://embed.vidrift.net/') &&
+  seo.renderWatchPage(MOVIE, 'movie', { source: '0' }).includes('<iframe src="https://embed.vidrift.net/embed/movie/' + MOVIE.id));
 check('the movie watch page renders a document',
   /^<!DOCTYPE html>/.test(movieHtml) && movieHtml.length > 1000);
 check('the player iframe is present in the HTML, no JS required',
@@ -139,7 +142,7 @@ check('the ad loader cannot block the player',
 check('every alternate server is offered as a link',
   (movieHtml.match(/class="srv"/g) || []).length === 1
   && seo.WATCH_SOURCES.every(function (s, i) {
-    return i === 0 ? movieHtml.includes(s.name) : movieHtml.includes('?s=' + i);
+    return s.defaultMovie ? movieHtml.includes('<span aria-current="true">' + s.name + '</span>') : movieHtml.includes('?s=' + i);
   }),
   'a blocked host must be escapable without JS');
 check('the current server is marked, not linked',
@@ -176,8 +179,8 @@ const hostile = [
 ];
 hostile.forEach(function (entry) {
   const html = seo.renderWatchPage(MOVIE, 'movie', entry[1]);
-  check('falls back to the first server for ' + entry[0],
-    html.includes(seo.WATCH_SOURCES[0].name) && /<iframe src="https:\/\//.test(html));
+  check('falls back to the movie default for ' + entry[0],
+    html.match(/<iframe src="[^"]+"/)[0] === movieHtml.match(/<iframe src="[^"]+"/)[0]);
 });
 const wildEp = seo.renderWatchPage(TV, 'tv', { season: '../etc', episode: '99999' });
 check('a hostile season/episode is clamped to safe integers',

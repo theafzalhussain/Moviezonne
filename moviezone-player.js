@@ -1,3 +1,33 @@
+// Use only the videos attached to the requested movie, including on embed errors.
+function officialHindiTrailers(details, movieId) {
+  const videos = details && details.videos;
+  if (!(Number(movieId) > 0) || !videos || !Array.isArray(videos.results) || Number(details.id) !== Number(movieId) ||
+      (videos.id != null && Number(videos.id) !== Number(movieId))) return [];
+
+  const seen = new Set();
+  const matches = [];
+  for (const video of videos.results) {
+    if (!video || video.site !== 'YouTube' || video.type !== 'Trailer' || video.official !== true ||
+        typeof video.key !== 'string' || !/^[\w-]{11}$/.test(video.key) || seen.has(video.key)) continue;
+
+    // Region, the film's original language and subtitle labels cannot establish audio.
+    const lang = String(video.iso_639_1 || '').trim().toLowerCase();
+    if (lang && lang !== 'hi') continue;
+    const name = String(video.name || '').toLowerCase()
+      .replace(/[\s_–—-]+/g, ' ').replace(/हिंदी|हिन्दी/g, 'hindi');
+    if (/\b(?:unofficial|fan made|fanmade|concept|reaction|review|breakdown|teaser|promo|clip|mashup|parody)\b/.test(name)) continue;
+    const audioLabel = name.replace(/\benglish (?:sub\w*|captions?)\b/g, '');
+    if (/\b(?:english|tamil|telugu|malayalam|kannada|bengali|marathi|punjabi|japanese|korean|dual audio|multi language)\b/.test(audioLabel)) continue;
+    if (/\bhindi\W*(?:sub|captions?|उपशीर्षक)|\b(?:subs?|subtitles?|captions?)\W+(?:in )?hindi\b/.test(name)) continue;
+
+    const labeled = /\bhindi (?:official )?(?:trailer|dub(?:bed)?|audio|version)\b|\btrailer\W+(?:in )?hindi\b|[(\[]hindi[)\]]|hindi (?:ट्रेलर|डब)/.test(name);
+    if (lang !== 'hi' && !labeled) continue;
+    seen.add(video.key);
+    matches.push({ video, rank: (lang === 'hi' ? 2 : 0) + Number(labeled) });
+  }
+  return matches.sort((a, b) => b.rank - a.rank).map(item => item.video);
+}
+
 async function openModal(id, type = 'movie', activationEvent) {
   if (!claimExplicitDetailActivation(activationEvent)) return;
   // Add hash to URL to behave like a separate page
@@ -27,6 +57,17 @@ async function openModal(id, type = 'movie', activationEvent) {
   
   // The card is already on screen. Allow saving it even if the detail API is slow.
   const generation = ++modalGeneration;
+  // A previous movie's trailer must not be playable while this title loads.
+  if (activeTrailerStopper) {
+    activeTrailerStopper();
+    activeTrailerStopper = null;
+  }
+  const previousTrailer = document.getElementById('trailerContainer');
+  if (previousTrailer) previousTrailer.remove();
+  const eventContainer = overlay.querySelector('.modal-top');
+  if (eventContainer) eventContainer.onclick = null;
+  const previousIndicator = overlay.querySelector('.modal-trailer-indicator');
+  if (previousIndicator) previousIndicator.remove();
   const seeded = findSeededTitleData(id, type);
   currentModalMovie = null;
   pendingWatchlistCard = watchlistCard(seeded, type);
@@ -134,9 +175,11 @@ async function openModal(id, type = 'movie', activationEvent) {
       }
     }
  
-    // --- HOVER TRAILER LOGIC (Smart Auto-Fallback) ---
     let bestVids = [];
-    if (details.videos && details.videos.results) {
+    if (type === 'movie') {
+      bestVids = officialHindiTrailers(details, id);
+    } else if (details.videos && details.videos.results) {
+      // Keep the existing series fallback order.
       const ytVids = details.videos.results.filter(v => v.site === 'YouTube');
       const trailers = ytVids.filter(v => v.type === 'Trailer');
       const teasers = ytVids.filter(v => v.type === 'Teaser');
@@ -150,11 +193,7 @@ async function openModal(id, type = 'movie', activationEvent) {
       if (bestVids.length === 0 && ytVids.length > 0) bestVids = ytVids;
     }
     const imageWrapper = document.querySelector('.modal-image-wrapper');
-    const eventContainer = document.querySelector('.modal-top');
     if (eventContainer && imageWrapper) {
-      let tc = document.getElementById('trailerContainer');
-      if (tc) tc.remove();
-
       /*  The trailer indicator is conditional, and that is half the bug report.
        *  It used to be appended unconditionally, so titles TMDB has no video for
        *  still advertised a play icon — you hover, nothing happens, and the
@@ -175,7 +214,6 @@ async function openModal(id, type = 'movie', activationEvent) {
       }
 
       // Clear any previous listeners to prevent memory leaks
-      eventContainer.onclick = null;
       eventContainer.onmouseenter = null;
       eventContainer.onmouseleave = null;
 
@@ -183,7 +221,7 @@ async function openModal(id, type = 'movie', activationEvent) {
         let currentVidIdx = 0;
         let trailerKey = bestVids[currentVidIdx].key;
  
-        tc = document.createElement('div');
+        const tc = document.createElement('div');
         tc.id = 'trailerContainer';
         tc.style.cssText = 'position:absolute; inset:0; z-index:10; display:none; background:#000; transition:opacity 0.4s ease; opacity:0; overflow:hidden; border-radius:12px;';
         imageWrapper.appendChild(tc);
@@ -1356,6 +1394,9 @@ const playerSources = [
    *  available.") posts nothing. armSignalWatch() uses that to fail over on its own
    *  instead of leaving the viewer on an error card. */
   { name: 'OmniPlay 4K', dubbed: true, is4K: true, anime: true,
+    // A movie frame can initialise even when all its streams return 502.
+    // Leave this source available for explicit selection.
+    skip: () => !currentModalMovie || currentModalMovie.media_type !== 'tv',
     signal: { origin: 'https://embed.vidrift.net', prefix: 'vidrift:' },
     // Continue Watching resume, sent once the frame has loaded (see loadPlayer).
     resume: (at) => ({ type: 'vidrift:resume', currentTime: at }),
@@ -1755,12 +1796,9 @@ function renderLanguageButtons(spokenLangs) {
       section.querySelectorAll('.mz-lang-btn').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       // Auto-switch to Multi-Audio (index 0) for dubbed languages
-      let targetSrcIdx = currentSourceIdx;
-      if (DUBBED_LANGS.includes(lang)) {
-        targetSrcIdx = 0;
-        currentSourceIdx = 0;
-        document.querySelectorAll('.player-chip--source').forEach((b, i) => b.classList.toggle('active', i === 0));
-      }
+      resetTriedSources();
+      const pool = candidateSourceIdxs(lang, currentModalMovie);
+      const targetSrcIdx = pool.includes(currentSourceIdx) ? currentSourceIdx : rankSourceIdxs(pool)[0];
       loadPlayer(currentModalMovie.id, targetSrcIdx, lang, getSelectedQuality(), currentModalMovie.media_type);
       const cfg = LANG_CONFIG[lang] || {};
       showToast(` ${cfg.flag||''} ${cfg.name||lang} Audio${DUBBED_LANGS.includes(lang)?' |  Multi-Audio activated':''}`);
@@ -1888,7 +1926,7 @@ function renderExternalSources(id, srcIdx, lang) {
       const idx = parseInt(btn.getAttribute('data-srcidx')||'0', 10);
       const type = currentModalMovie ? currentModalMovie.media_type : 'movie';
       const quality = getSelectedQuality();
-      // userPick: the viewer chose this server by hand (read by Toon Hindi only).
+      resetTriedSources();
       loadPlayer(id, idx, getSelectedLang(), quality, type, { userPick: true });
       srcButtons.forEach(b => { b.classList.remove('active'); });
       btn.classList.add('active');
@@ -2191,6 +2229,7 @@ function playMovie() {
       (currentModalMovie.episode_run_time && currentModalMovie.episode_run_time[0]) || 0;
     _mzStartWatchSession(currentModalMovie, rt);
   }
+  resetTriedSources();
   currentSourceIdx = getSelectedSourceIdx();
   const lang = getSelectedLang();
   const quality = getSelectedQuality();
@@ -2209,7 +2248,8 @@ function playMovie() {
   // automatically All-Rounder (anime-capable) server pe switch kar do
   if ((isAnimeContent(currentModalMovie) || isCartoonContent(currentModalMovie)) &&
       playerSources[currentSourceIdx] && !playerSources[currentSourceIdx].anime) {
-    const animeIdx = playerSources.findIndex(sr => sr.anime);
+    const animeIdx = rankSourceIdxs(candidateSourceIdxs(getSelectedLang(), currentModalMovie))
+      .find(i => playerSources[i].anime) ?? -1;
     if (animeIdx !== -1) {
       currentSourceIdx = animeIdx;
       showToast(`Anime detected — switched to ${playerSources[animeIdx].name}`);
@@ -2365,7 +2405,8 @@ function effectiveSourceIdx() {
   let idx = getSelectedSourceIdx();
   const m = currentModalMovie;
   if (m && (isAnimeContent(m) || isCartoonContent(m)) && playerSources[idx] && !playerSources[idx].anime) {
-    const animeIdx = playerSources.findIndex(sr => sr.anime);
+    const animeIdx = rankSourceIdxs(candidateSourceIdxs(getSelectedLang(), currentModalMovie))
+      .find(i => playerSources[i].anime) ?? -1;
     if (animeIdx !== -1) idx = animeIdx;
   }
   return idx;
@@ -2543,6 +2584,7 @@ function prewarmPlayer(id, type, srcIdxOverride) {
   const embedEl = document.getElementById('videoEmbed');
   if (!embedEl) return;
   const idx = (typeof srcIdxOverride === 'number') ? srcIdxOverride : effectiveSourceIdx();
+  if (playerSources[idx]?.signal && type === 'movie') return;
   const realUrl = buildPlayerUrl(id, type, idx);
   if (!realUrl) return;
   warmEmbedUrl(realUrl, playerSources[idx] && playerSources[idx].name);
@@ -2604,8 +2646,8 @@ function schedulePlayerPrewarm(id, type, delay) {
  *  MZ_SIGNAL_GRACE_MS after `load` means there is no player in the frame, and the
  *  viewer is moved to the next server instead of being left on the error card.
  *
- *  Title-specific by nature, so it neither records a ranking failure nor
- *  overwrites the viewer's saved server: the next title still opens on it. */
+ *  A UI message ends the silence check. Keep listening for actual progress
+ *  and terminal failures, and preserve the saved preference on a retry. */
 const MZ_SIGNAL_GRACE_MS = 7000;
 let _mzSignalWatch = null;
 
@@ -2616,20 +2658,32 @@ function clearSignalWatch() {
 
 window.addEventListener('message', (event) => {
   const w = _mzSignalWatch;
-  if (!w || event.origin !== w.origin) return;
+  if (!w || event.origin !== w.origin || event.source !== w.iframe.contentWindow ||
+      !w.iframe.isConnected || document.getElementById('playerFrame') !== w.iframe) return;
   const d = event.data;
   const t = (d && typeof d === 'object') ? d.type : null;
   if (typeof t !== 'string' || t.indexOf(w.prefix) !== 0) return;
+  // A UI handshake is not evidence that a stream has started.
+  const kind = t.slice(w.prefix.length);
+  if (kind === 'fatal' || kind === 'unavailable' || (kind === 'error' && d.fatal === true)) {
+    clearSignalWatch();
+    w.onFailure();
+    return;
+  }
   w.seen = true;
   if (w.timer) { clearTimeout(w.timer); w.timer = null; }
+  if (kind === 'progress' && Number(d.currentTime) > 0 && !w.playing) {
+    w.playing = true;
+    recordPlayerLoad(w.name, Date.now() - w.started);
+  }
 });
 
 /** Armed when the frame starts navigating, so an early handshake is not missed. */
-function armSignalWatch(source, iframe, onSilent) {
+function armSignalWatch(source, iframe, onFailure) {
   clearSignalWatch();
   if (!source || !source.signal || !iframe) return null;
   _mzSignalWatch = { origin: source.signal.origin, prefix: source.signal.prefix,
-    iframe: iframe, onSilent: onSilent, seen: false, timer: null };
+    iframe, onFailure, seen: false, timer: null, name: source.name, started: Date.now(), playing: false };
   return _mzSignalWatch;
 }
 
@@ -2642,7 +2696,7 @@ function startSignalGrace(iframe) {
     _mzSignalWatch = null;
     // Superseded (server switched, modal closed): nothing to rescue.
     if (!iframe.isConnected || document.getElementById('playerFrame') !== iframe) return;
-    try { w.onSilent(); } catch (e) {}
+    try { w.onFailure(); } catch (e) {}
   }, MZ_SIGNAL_GRACE_MS);
 }
 
@@ -2681,7 +2735,8 @@ function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
   const DUBBED_LANG_LIST = ['hi', 'ta', 'te', 'ml', 'kn', 'mr', 'bn'];
   if (DUBBED_LANG_LIST.includes(lang) && playerSources[srcIdx] && !playerSources[srcIdx].dubbed) {
     // User ne Hindi/Regional select kiya but non-dubbed server pe hai - auto switch to best dubbed server
-    const bestDubIdx = playerSources.findIndex(s => s.dubbed === true);
+    const bestDubIdx = rankSourceIdxs(candidateSourceIdxs(lang, currentModalMovie))
+      .find(i => playerSources[i].dubbed) ?? -1;
     if (bestDubIdx !== -1 && bestDubIdx !== srcIdx) {
       srcIdx = bestDubIdx;
       currentSourceIdx = srcIdx;
@@ -2785,8 +2840,18 @@ function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
   if (!_mzSource.toon) _mzToonUserPick = false;
   else if (opts && opts.userPick) _mzToonUserPick = true;
   const _mzStayPut = _mzToonUserPick;
-  armSignalWatch(_mzSource, iframe, () => {
+  const isCurrentFrame = () => iframe.isConnected && document.getElementById('playerFrame') === iframe;
+  let switching = false;
+  const switchServer = () => {
+    if (switching || !isCurrentFrame()) return;
+    switching = true;
+    clearSignalWatch();
+    clearTimeout(window._mzRetryTimer);
     autoRetryNextServer(id, srcIdx, lang, quality, type, { keepPick: true, reason: 'unavailable' });
+  };
+  armSignalWatch(_mzSource, iframe, () => {
+    recordPlayerFailure(_mzSource.name);
+    switchServer();
   });
   // Same element par navigate: connection + provider assets already warm.
   iframe.src = src;
@@ -2803,10 +2868,10 @@ function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
 
   let _mzResumeSent = false;
   iframe.onload = () => {
+    if (!isCurrentFrame()) return;
     hasLoaded = true;
-    // Feeds the ranking: this is how the player learns which providers are
-    // actually fast on this user's network.
-    recordPlayerLoad(_mzSrcName, Date.now() - _mzStartedAt);
+    clearTimeout(window._mzRetryTimer);
+    if (!_mzSource.signal) recordPlayerLoad(_mzSrcName, Date.now() - _mzStartedAt);
     startSignalGrace(iframe);
     /*  Players that take the resume point as a message (OmniPlay / VidRift:
      *  vidrift:resume, "safe to send before the video is ready"). Once per play —
@@ -2826,9 +2891,9 @@ function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
   };
   
   iframe.onerror = () => {
-    // Server refused connection - auto try next
+    if (!isCurrentFrame()) return;
     recordPlayerFailure(_mzSrcName);
-    autoRetryNextServer(id, srcIdx, lang, quality, type);
+    switchServer();
   };
 
   // Prewarm frame pehle hi load ho chuka tha — loader hi mat dikhao
@@ -2844,6 +2909,7 @@ function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
     const base = Math.max(adaptivePlayerTimeout(_mzSrcName), _mzSource.patience || 0);
     const retryAfter = Math.max(MZ_PH_MIN_TIMEOUT, reusable ? base - 800 : base);
     window._mzRetryTimer = setTimeout(() => {
+      if (!isCurrentFrame()) return;
       if (!hasLoaded && _mzStayPut) {
         // Picked by hand: never switch away. Uncover the frame so whatever it
         // is showing can be seen, and say so; the viewer decides what next.
@@ -2862,7 +2928,9 @@ function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
             <div class="player-spinner" style="width:28px; height:28px; border-width:2px; margin-top:10px;"></div>
           `;
         }
-        setTimeout(() => autoRetryNextServer(id, srcIdx, lang, quality, type), 400);
+        window._mzRetryTimer = setTimeout(() => {
+          if (!hasLoaded) switchServer();
+        }, 400);
       }
     }, retryAfter);
   }
@@ -2883,6 +2951,10 @@ function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
   let controlsHtml = '<div id="playerControls" class="player-controls">' +
     '<div class="player-now"><i></i><b>' + escapeHTML(_mzSrcName) + '</b><span>' +
     escapeHTML(_toastLangName) + ' · ' + _dubbedStatus + _epLabel.replace(' |', ' ·') + '</span></div>';
+  // Frame-internal HTTP errors are invisible to the parent page.
+  if (_mzSource.signal) {
+    controlsHtml += '<button type="button" class="player-chip" id="mzNextServer">Try next server</button>';
+  }
   if (type === 'tv') {
     controlsHtml += '<button onclick="playNextEpisode()" class="player-chip premium-play-btn">' +
         '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>' +
@@ -2900,6 +2972,8 @@ function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
   const existingControls = document.getElementById('playerControls');
   if (existingControls) existingControls.outerHTML = controlsHtml;
   else embedEl.insertAdjacentHTML('afterend', controlsHtml);
+  const nextServer = document.getElementById('mzNextServer');
+  if (nextServer) nextServer.addEventListener('click', switchServer);
  
   try { renderExternalSources(id, srcIdx, lang); } catch(e){}
  
@@ -2926,19 +3000,9 @@ function autoRetryNextServer(id, currentIdx, lang, quality, type, opts) {
   const pool = candidateSourceIdxs(lang, currentModalMovie)
     .filter(i => i !== currentIdx && !_mzTriedSources.has(playerSources[i].name));
 
-  let nextIdx = -1;
+  // Stop at exhaustion. Only Play or an explicit selection resets the set.
   const ranked = rankSourceIdxs(pool);
-  if (ranked.length) {
-    nextIdx = ranked[0];
-  } else {
-    // Every eligible server has been tried for this title. Start exploration
-    // over on the best of the full list so the user still gets a player
-    // instead of a dead end.
-    resetTriedSources();
-    const wide = rankSourceIdxs(playerSources.map((_, i) => i).filter(i => i !== currentIdx));
-    if (wide.length) nextIdx = wide[0];
-  }
-  
+  const nextIdx = ranked.length ? ranked[0] : -1;
   if (nextIdx !== -1 && nextIdx !== currentIdx) {
     const from = playerSources[currentIdx] ? playerSources[currentIdx].name : 'Server';
     const why = opts && opts.reason;
@@ -2947,7 +3011,7 @@ function autoRetryNextServer(id, currentIdx, lang, quality, type, opts) {
     // whose own "<server> | Hindi" toast would otherwise replace it at once and
     // leave the viewer wondering why the server changed.
     const reasonToast = why === 'unavailable'
-      ? ` ${from} doesn't have this title. Playing it on ${toName}...` : '';
+      ? `Switching from ${from} to ${toName}...` : '';
     if (!reasonToast) showToast(` Server failed. Trying ${toName}...`);
     _mzToonUserPick = false;   // the app is choosing now, not the viewer
     loadPlayer(id, nextIdx, lang, quality, type, opts);
@@ -2958,7 +3022,11 @@ function autoRetryNextServer(id, currentIdx, lang, quality, type, opts) {
     document.querySelectorAll('.player-chip--source')
       .forEach(b => b.classList.toggle('active', b.getAttribute('data-srcidx') === String(nextIdx)));
   } else {
-    showToast('All servers tried. Please try again later or change language.');
+    const retry = document.getElementById('mzNextServer');
+    if (retry) retry.remove();
+    const loader = document.getElementById('mzPlayerLoader');
+    if (loader) loader.remove();
+    showToast('All eligible servers tried. Select another server or press Play to retry.');
   }
 }
 

@@ -1271,8 +1271,14 @@ check('load outcomes are measured and persisted', () => {
 check('iframe load and error both feed the stats', () => {
   assert.ok(/recordPlayerLoad\(_mzSrcName, Date\.now\(\) - _mzStartedAt\)/.test(js),
     'successful loads are not timed');
-  assert.ok(/recordPlayerFailure\(_mzSrcName\);\s*\n\s*autoRetryNextServer/.test(js),
-    'iframe.onerror does not record the failure');
+  const handler = /iframe\.onerror\s*=\s*\(\)\s*=>\s*\{([^{}]+)\}/.exec(js);
+  assert.ok(handler && /recordPlayerFailure\(_mzSrcName\);\s*switchServer\(\);/.test(handler[1]),
+    'iframe.onerror must record the failure before switching');
+  assert.ok(/const switchServer = \(\) => \{[^{}]*autoRetryNextServer\(id, srcIdx,/.test(js),
+    'the frame switch must invoke the ranked fallback');
+  assert.ok(/if \(!_mzSource\.signal\) recordPlayerLoad/.test(js) &&
+    /kind === 'progress'[^{}]*\{[^{}]*recordPlayerLoad\(w\.name,/.test(js),
+    'a provider with progress messages must report playback before earning a successful load');
 });
 
 check('give-up time adapts instead of a flat 5s', () => {

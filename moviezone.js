@@ -537,38 +537,7 @@ function getResponsiveBackdrop(path) {
  *  mouseover/mouseout pair that toggled `body.cursor-hover` on every card,
  *  button and link the pointer crossed.
  *
- *  Click sparks stay: they are one-shot, only on an actual click, and are cleaned
- *  up after 600ms.
  */
-// Disable on TV, Touch, and Mobile to save CPU/battery and ensure smooth performance
-if (!isMzTV() && !isTouchOnly && !isMobile) {
-  // -- CLICK SPARKS (3D Particles) --
-  window.addEventListener('click', (e) => {
-    const numSparks = 6; // Fewer DOM nodes per click; 12 was a main-thread spike
-    for (let i = 0; i < numSparks; i++) {
-      const spark = document.createElement('div');
-      spark.className = 'click-spark';
-      spark.style.left = e.clientX + 'px';
-      spark.style.top = e.clientY + 'px';
-      
-      // Random direction aur distance calculate karna (20px se 80px tak door jayenge)
-      const angle = Math.random() * Math.PI * 2;
-      const distance = Math.random() * 60 + 20;
-      spark.style.setProperty('--tx', (Math.cos(angle) * distance) + 'px');
-      spark.style.setProperty('--ty', (Math.sin(angle) * distance) + 'px');
-      
-      // Aadhe sparks ko gold aur aadhe ko purple (accent) color dena
-      if (Math.random() > 0.5) {
-        spark.style.background = 'var(--accent)';
-        spark.style.boxShadow = '0 0 12px var(--accent), 0 0 20px var(--gold)';
-      }
-
-      document.body.appendChild(spark);
-      setTimeout(() => { if (spark.parentNode) spark.remove(); }, 600); // Animation ke baad hata do
-    }
-  });
-}
-
 (function preconnectServers() {
   const addHint = (rel, url, crossOrigin) => {
     const link = document.createElement('link');
@@ -825,7 +794,14 @@ function readWatchlist() {
 }
 let watchlist = readWatchlist();
 
+function syncFeaturedBookmarks() {
+  document.querySelectorAll('#carouselTrack .hero-save').forEach(btn => {
+    btn.setAttribute('aria-pressed', String(watchlistIndex(btn.dataset.save, btn.dataset.type) >= 0));
+  });
+}
+
 function saveWatchlist() {
+  syncFeaturedBookmarks();
   const persist = () => {
     if (watchlist.length) localStorage.setItem('mz_watchlist', JSON.stringify(watchlist));
     else localStorage.removeItem('mz_watchlist');
@@ -1693,6 +1669,7 @@ function _mzForgetDeadTitle(id, type) {
       const kept = watchlist.filter(e => Number(e && e.id) !== numId || (type && e.media_type !== type));
       if (kept.length !== watchlist.length) {
         watchlist = kept;
+        syncFeaturedBookmarks();
         localStorage.setItem('mz_watchlist', JSON.stringify(watchlist));
       }
     }
@@ -6324,63 +6301,124 @@ function buildCarousel() {
   track.innerHTML = ''; dots.innerHTML = ''; thumbs.innerHTML = '';
   currentSlide = 0;
  
+  const controls = document.getElementById('heroControls');
+  if (controls) {
+    controls.hidden = deck.length < 2;
+    document.getElementById('heroPosition').textContent = '01';
+    document.getElementById('heroTotal').textContent = String(deck.length).padStart(2, '0');
+  }
   const trackFrag = document.createDocumentFragment();
   const dotsFrag = document.createDocumentFragment();
-  const thumbsFrag = document.createDocumentFragment();
-
-  // Match the CSS visibility of the thumbnail rail. Phones only need the dots.
-  const hiddenRail = window.matchMedia && window.matchMedia('(max-width: 768px), (max-height: 560px)');
-  function buildThumb(m, i, fragment) {
-    const heroTitle = m.title || m.name || '';
-    const thumb = document.createElement('div');
-    thumb.className = 'thumb' + (i === currentSlide ? ' active' : '');
-    thumb.tabIndex = 0;
-    thumb.title = heroTitle;
-    thumb.setAttribute('role', 'button');
-    thumb.setAttribute('aria-label', heroTitle);
-    /*  w185, not IMG (w342).
-     *  .thumb renders at min(58px, 5.02vh) wide — so w342 was roughly 6x the
-     *  pixels it displays on a 1x screen and still 2x on a 3x phone. Ten of these
-     *  load with the carousel, which put ~250 KB of thumbnail on the critical
-     *  path to show ~35 KB worth of image. w185 covers a 3x device exactly.
-     */
-    thumb.innerHTML = '<img src="https://image.tmdb.org/t/p/w185' + m.poster_path +
-      '" alt="" width="60" height="84" loading="lazy" decoding="async">';
-    const select = () => { goToSlide(i); resetAutoSlide(); };
-    thumb.addEventListener('click', select);
-    thumb.addEventListener('keydown', event => {
-      if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(); }
-    });
-    fragment.appendChild(thumb);
+  // Keep each poster at its original index, even when only two fit on a phone.
+  const noRail = window.matchMedia && window.matchMedia('(max-height: 419px), (max-width: 768px) and (max-height: 599px)');
+  const queue = document.getElementById('heroQueue');
+  const hint = document.getElementById('posterHint');
+  if (hint) hint.hidden = true;
+  const saveData = typeof isDataSaver === 'function' && isDataSaver();
+  let artworkReady = false;
+  let activePoster = null;
+  let pendingFrame = 0;
+  let visiblePosters = null;
+  function loadPoster(button) {
+    const m = deck[Number(button.dataset.index)];
+    if (!isCurrentBuild() || !m || !m.poster_path || button.dataset.loaded) return;
+    button.dataset.loaded = '1';
+    const img = document.createElement('img');
+    img.alt = '';
+    img.decoding = 'async';
+    img.setAttribute('fetchpriority', 'low');
+    // Keep the numbered fallback until the CDN or its same-origin retry succeeds.
+    img.hidden = true;
+    img.addEventListener('load', () => { img.hidden = false; }, { once: true });
+    img.src = 'https://image.tmdb.org/t/p/' + (window.innerHeight > 1100 ? 'w185' : 'w92') + m.poster_path;
+    button.appendChild(img);
   }
-
-  // A resize can occur between idle batches. Only rebuild the mounted part
-  // of the current deck so later batches still append exactly once.
-  if (buildCarousel.detachRail) buildCarousel.detachRail();
-  if (hiddenRail) {
-    const syncRail = () => {
-      if (!isCurrentBuild()) return;
-      thumbs.innerHTML = '';
-      if (hiddenRail.matches) return;
-      const fragment = document.createDocumentFragment();
-      deck.slice(0, track.children.length).forEach((m, i) => buildThumb(m, i, fragment));
-      thumbs.appendChild(fragment);
-    };
-    if (hiddenRail.addEventListener) {
-      hiddenRail.addEventListener('change', syncRail);
-      buildCarousel.detachRail = () => hiddenRail.removeEventListener('change', syncRail);
-    } else if (hiddenRail.addListener) {
-      hiddenRail.addListener(syncRail);
-      buildCarousel.detachRail = () => hiddenRail.removeListener(syncRail);
+  function centerPoster() {
+    if (!activePoster || pendingFrame || !window.requestAnimationFrame) return;
+    pendingFrame = window.requestAnimationFrame(() => {
+      pendingFrame = 0;
+      if (!activePoster || !isCurrentBuild() || thumbs.scrollHeight <= thumbs.clientHeight) return;
+      const top = activePoster.offsetTop - (thumbs.clientHeight < 3 * activePoster.offsetHeight
+        ? thumbs.firstElementChild.offsetTop
+        : (thumbs.clientHeight - activePoster.offsetHeight) / 2);
+      // A long animated jump would fetch every intermediate poster on phones.
+      if (Math.abs(thumbs.scrollTop - top) > thumbs.clientHeight) {
+        thumbs.style.scrollBehavior = 'auto';
+        thumbs.scrollTop = top;
+        thumbs.style.scrollBehavior = '';
+      } else thumbs.scrollTop = top;
+    });
+  }
+  function syncQueue() {
+    if (!isCurrentBuild()) return;
+    const count = track.children.length;
+    const hidden = count < 2 || saveData || (noRail && noRail.matches);
+    if (queue) queue.hidden = !!hidden;
+    if (hidden) {
+      if (visiblePosters) visiblePosters.disconnect();
+      activePoster = null;
+      if (thumbs.children.length) thumbs.innerHTML = '';
+      return;
+    }
+    if (artworkReady && !visiblePosters && typeof IntersectionObserver === 'function') {
+      visiblePosters = new IntersectionObserver(entries => {
+        if (!isCurrentBuild()) return;
+        for (const entry of entries) {
+          if (!entry.isIntersecting || !thumbs.contains(entry.target)) continue;
+          visiblePosters.unobserve(entry.target);
+          loadPoster(entry.target);
+        }
+      }, {root: thumbs});
+    }
+    for (let i = 0; i < count; i++) {
+      let button = thumbs.children[i];
+      if (!button) {
+        button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'thumb';
+        button.dataset.index = String(i);
+        button.setAttribute('aria-current', 'false');
+        button.setAttribute('aria-label', deck[i].title || deck[i].name || 'Slide ' + (i + 1));
+        button.textContent = String(i + 1).padStart(2, '0');
+        button.addEventListener('click', () => {
+          goToSlide(i);
+          resetAutoSlide();
+        });
+        thumbs.appendChild(button);
+      }
+      if (!artworkReady || button.dataset.observed) continue;
+      button.dataset.observed = '1';
+      if (visiblePosters) visiblePosters.observe(button);
+      else loadPoster(button);
+    }
+    const selected = thumbs.children[currentSlide];
+    if (activePoster !== selected) {
+      if (activePoster) activePoster.setAttribute('aria-current', 'false');
+      activePoster = selected;
+      activePoster.setAttribute('aria-current', 'true');
+      centerPoster();
     }
   }
+  buildCarousel.syncQueue = syncQueue;
+  if (buildCarousel.detachRail) buildCarousel.detachRail();
+  const railSize = typeof ResizeObserver === 'function' && !saveData && new ResizeObserver(centerPoster);
+  if (railSize) railSize.observe(thumbs);
+  if (noRail && noRail.addEventListener) noRail.addEventListener('change', syncQueue);
+  else if (noRail && noRail.addListener) noRail.addListener(syncQueue);
+  buildCarousel.detachRail = () => {
+    if (pendingFrame) window.cancelAnimationFrame(pendingFrame);
+    if (visiblePosters) visiblePosters.disconnect();
+    if (railSize) railSize.disconnect();
+    if (noRail && noRail.removeEventListener) noRail.removeEventListener('change', syncQueue);
+    else if (noRail && noRail.removeListener) noRail.removeListener(syncQueue);
+  };
 
   /*  Long tasks: building all ten slides in one pass is a single multi-second
    *  block on a phone, competing with the hero image decode. Only slide 0 is
    *  visible, so it is built inline and the rest are handed to the idle
    *  queue in small batches. Order and markup are identical either way.
    */
-  const buildOne = (m, i, trackFrag, dotsFrag, thumbsFrag) => {
+  const buildOne = (m, i, trackFrag, dotsFrag) => {
     /*  Genres render as ONE chip in the meta row ("Action - Adventure") rather
      *  than a separate row of pills below it. Two reasons: it is what the
      *  reference design does, and it gives .slide-desc back a line of vertical
@@ -6466,6 +6504,8 @@ function buildCarousel() {
      *  designed rather than templated. Thresholds are character counts because
      *  that is all that is knowable before layout; the clamp handles viewport. */
     const heroTitle = m.title || m.name || '';
+    const type = mediaTypeOf(m);
+    const saved = watchlistIndex(m.id, type) >= 0;
     const titleSizeCls = heroTitle.length > 34 ? ' slide-title--xlong'
       : heroTitle.length > 20 ? ' slide-title--long' : '';
 
@@ -6491,7 +6531,7 @@ function buildCarousel() {
         + (i !== 0 && heroPoster ? ' data-poster="' + heroPoster + '"' : '')) + '>' + heroImg + '</div>' +
       '<div class="slide-gradient"></div>' +
       '<div class="slide-content">' +
-        '<div class="slide-badge"><svg class="slide-badge-mark" viewBox="0 0 24 24" width="9" height="9" fill="currentColor" aria-hidden="true"><path d="M12 2l2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z"/></svg>'+escapeHTML(badgeText)+'</div>' +
+        '<div class="slide-badge"><svg class="slide-badge-mark" viewBox="0 0 24 24" width="9" height="9" fill="currentColor" aria-hidden="true"><path d="M12 2l2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z"/></svg>'+escapeHTML(badgeText)+qualityChip+'</div>' +
         // SEO: carousel slides use <h2>, not <h1>. The page must expose exactly
         // one <h1> (the one in index.html); 6 competing <h1>s split the topical
         // signal Google reads from the page. Styling is class-based, so the
@@ -6507,14 +6547,17 @@ function buildCarousel() {
           (slideYear ? '<span class="slide-year">'+slideYear+'</span>' : '') +
           (genreLabel ? '<span class="slide-genres">'+escapeHTML(genreLabel)+'</span>' : '') +
           '<span class="slide-runtime" title="Original language"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>'+escapeHTML(mzLangName(m.original_language))+'</span>' +
-          qualityChip +
         '</div>' +
         '<p class="slide-desc">'+escapeHTML(m.overview||'')+'</p>' +
         '<div class="slide-actions">' +
           '<button class="btn-play" tabindex="0" data-id="'+m.id+'" data-type="'+(m.media_type||(m.title?'movie':'tv'))+'"><svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg> Watch Now</button>' +
           '<button class="btn-info" tabindex="0" data-id="'+m.id+'" data-type="'+(m.media_type||(m.title?'movie':'tv'))+'"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg> More Info</button>' +
+          '<button type="button" class="hero-save" aria-label="Watchlist: '+escapeHTML(heroTitle)+'" aria-pressed="'+saved+'" data-save="'+m.id+'" data-type="'+type+'">' +
+            '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12a1 1 0 0 1 1 1v17l-7-4.5L5 21V4a1 1 0 0 1 1-1z"/></svg></button>' +
         '</div>' +
       '</div>';
+
+    slide.querySelector('.hero-save').addEventListener('click', () => toggleWatchlistItem(m, type));
     slide.querySelectorAll('[data-id]').forEach(btn => {
       if (btn.classList.contains('btn-info')) {
         btn.addEventListener('click', (event) => { openUpcomingDetail(parseInt(btn.dataset.id), btn.dataset.type, event); });
@@ -6524,19 +6567,21 @@ function buildCarousel() {
     });
     trackFrag.appendChild(slide);
  
-    const dot = document.createElement('div');
+    const dot = document.createElement('button');
+    dot.type = 'button';
     dot.className = 'dot' + (i === 0 ? ' active' : '');
-    dot.tabIndex = 0;
-    // A real control for keyboards and screen readers, not just a 6px circle.
-    dot.setAttribute('role', 'button');
+    if (i === 0) dot.setAttribute('aria-current', 'true');
     dot.setAttribute('aria-label', 'Slide ' + (i + 1) + ': ' + heroTitle);
-    dot.addEventListener('click', () => { goToSlide(i); resetAutoSlide(); });
-    dot.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goToSlide(i); resetAutoSlide(); }
+    dot.addEventListener('click', () => {
+      if (i === currentSlide) {
+        const pause = document.getElementById('heroPause');
+        if (pause) pause.click();
+      } else {
+        goToSlide(i);
+        resetAutoSlide();
+      }
     });
     dotsFrag.appendChild(dot);
- 
-    if (!hiddenRail || !hiddenRail.matches) buildThumb(m, i, thumbsFrag);
   };
 
   //  Slide 0 is the LCP element and slide 1 is what the auto-slide timer shows
@@ -6545,11 +6590,11 @@ function buildCarousel() {
   //  are built inline and everything after them is deferred.
   const INLINE_SLIDES = 2;
   deck.slice(0, INLINE_SLIDES).forEach((m, i) =>
-    buildOne(m, i, trackFrag, dotsFrag, thumbsFrag));
+    buildOne(m, i, trackFrag, dotsFrag));
 
   track.appendChild(trackFrag);
   dots.appendChild(dotsFrag);
-  thumbs.appendChild(thumbsFrag);
+  syncQueue();
 
   if (deck.length > INLINE_SLIDES) {
     const rest = deck.slice(INLINE_SLIDES);
@@ -6559,14 +6604,13 @@ function buildCarousel() {
       if (!isCurrentBuild()) return;
       const tf = document.createDocumentFragment();
       const df = document.createDocumentFragment();
-      const hf = document.createDocumentFragment();
       const end = Math.min(cursor + BATCH, rest.length);
       for (; cursor < end; cursor++) {
-        buildOne(rest[cursor], cursor + INLINE_SLIDES, tf, df, hf);
+        buildOne(rest[cursor], cursor + INLINE_SLIDES, tf, df);
       }
       track.appendChild(tf);
       dots.appendChild(df);
-      thumbs.appendChild(hf);
+      syncQueue();
       if (cursor < rest.length) schedule(drain);
     };
     const schedule = (fn) => ('requestIdleCallback' in window)
@@ -6583,7 +6627,12 @@ function buildCarousel() {
   if (deck.length > 1) {
     const warmNext = () => {
       if (!isCurrentBuild()) return;
-      const run = () => { if (isCurrentBuild()) ensureSlideBg(1 % deck.length); };
+      artworkReady = true;
+      syncQueue();
+      if (saveData) return;
+      const run = () => {
+        if (isCurrentBuild() && !document.hidden) ensureSlideBg((currentSlide + 1) % deck.length);
+      };
       if ('requestIdleCallback' in window) requestIdleCallback(run, { timeout: 2000 });
       else setTimeout(run, 600);
     };
@@ -6723,27 +6772,31 @@ function ensureSlideBg(idx) {
 function goToSlide(n) {
   const slides = document.querySelectorAll('.carousel-slide');
   const dots   = document.querySelectorAll('#carouselDots .dot');
-  const thumbs = document.querySelectorAll('#carouselThumbs .thumb');
   const len = slides.length;
   if (!len) return;
   if (slides[currentSlide]) {
     slides[currentSlide].classList.remove('active');
     slides[currentSlide].setAttribute('inert', '');
   }
-  if (dots[currentSlide])   dots[currentSlide].classList.remove('active');
-  if (thumbs[currentSlide]) thumbs[currentSlide].classList.remove('active');
+  if (dots[currentSlide]) {
+    dots[currentSlide].classList.remove('active');
+    dots[currentSlide].removeAttribute('aria-current');
+  }
   currentSlide = ((n % len) + len) % len;
+  const position = document.getElementById('heroPosition');
+  if (position) position.textContent = String(currentSlide + 1).padStart(2, '0');
   if (slides[currentSlide]) {
     slides[currentSlide].classList.add('active');
     slides[currentSlide].removeAttribute('inert');
   }
-  if (dots[currentSlide])   dots[currentSlide].classList.add('active');
-  if (thumbs[currentSlide]) thumbs[currentSlide].classList.add('active');
-  const t = document.getElementById('carouselTrack');
-  if (t) t.style.transform = 'translateX(-'+(currentSlide * 100)+'%)';
+  if (dots[currentSlide]) {
+    dots[currentSlide].classList.add('active');
+    dots[currentSlide].setAttribute('aria-current', 'true');
+  }
+  if (buildCarousel.syncQueue) buildCarousel.syncQueue();
   // Make sure current + upcoming slide images are ready
   ensureSlideBg(currentSlide);
-  ensureSlideBg((currentSlide + 1) % len);
+  if (!isDataSaver()) ensureSlideBg((currentSlide + 1) % len);
   // Real print quality for the slide now on screen, if it has not been resolved
   // yet. Cheap after the first pass: both tmdb() and the promise map memoise.
   refreshSlideQuality(currentSlide);
@@ -6792,11 +6845,11 @@ function refreshSlideQuality(index) {
    controls the viewer may be aiming at, and the timer also stands down while
    the tab is hidden or the hero is scrolled out of view. */
 const CAROUSEL_AUTOPLAY_MS = 6000;
-const HERO_PAUSE_ZONES = '.slide-actions, .carousel-dots, .carousel-thumbs';
-const autoSlideHolds = { pointer: false, hidden: false, offscreen: false };
+const HERO_PAUSE_ZONES = '.slide-actions, #carouselDots, #heroQueue';
+const autoSlideHolds = { pointer: false, hidden: false, offscreen: false, manual: false, focus: false };
 
 function autoSlideHeld() {
-  return autoSlideHolds.pointer || autoSlideHolds.hidden || autoSlideHolds.offscreen;
+  return autoSlideHolds.manual || autoSlideHolds.focus || autoSlideHolds.pointer || autoSlideHolds.hidden || autoSlideHolds.offscreen;
 }
 
 /*  The active dot doubles as the autoplay progress bar (.dot.active::after in
@@ -6887,6 +6940,74 @@ function resumeAutoSlide(reason) {
   const hero = document.getElementById('hero');
   if (!hero) return;
  
+  // A manual pause survives pointer, scroll and tab changes.
+  const pause = document.getElementById('heroPause');
+  if (pause) {
+    const setPaused = paused => {
+      pause.classList.toggle('paused', paused);
+      pause.textContent = paused ? 'Play slideshow' : 'Pause slideshow';
+      pause.setAttribute('aria-label', pause.textContent);
+      if (paused) pauseAutoSlide('manual');
+      else resumeAutoSlide('manual');
+    };
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    if (motion.matches) setPaused(true);
+    if (motion.addEventListener) motion.addEventListener('change', e => { if (e.matches) setPaused(true); });
+    pause.addEventListener('click', () => setPaused(!autoSlideHolds.manual));
+    const step = delta => { goToSlide(currentSlide + delta); resetAutoSlide(); };
+    hero.addEventListener('keydown', event => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || isMzTV()) return;
+      const poster = event.target.closest('.thumb');
+      if (poster && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+        event.preventDefault();
+        const buttons = poster.parentNode.children;
+        const delta = event.key === 'ArrowUp' ? -1 : 1;
+        buttons[(Number(poster.dataset.index) + delta + buttons.length) % buttons.length].focus();
+        return;
+      }
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      const action = event.target.closest('.slide-actions button');
+      const index = action && Array.prototype.indexOf.call(action.parentNode.children, action);
+      event.preventDefault();
+      step(event.key === 'ArrowLeft' ? -1 : 1);
+      const target = action ? hero.querySelectorAll('.active .slide-actions button')[index] :
+        poster ? hero.querySelector('.thumb[aria-current="true"]') :
+        event.target.closest('.dot') && hero.querySelector('.dot.active');
+      if (target) target.focus({preventScroll:true});
+    });
+  }
+  // The caption is outside the scrollable strip, so it never gets cropped.
+  const rail = document.getElementById('carouselThumbs');
+  const hint = document.getElementById('posterHint');
+  if (rail && hint) {
+    const wide = window.matchMedia('(min-width: 1025px)');
+    const hideHint = () => { hint.hidden = true; };
+    const showHint = event => {
+      const button = event.target.closest('.thumb');
+      if (!wide.matches || !button || event.pointerType === 'touch') { hideHint(); return; }
+      if (event.relatedTarget && button.contains(event.relatedTarget)) return;
+      hint.firstElementChild.textContent = button.getAttribute('aria-label');
+      hint.dataset.number = String(Number(button.dataset.index) + 1).padStart(2, '0');
+      const bounds = button.getBoundingClientRect();
+      hint.style.top = (bounds.top + bounds.height / 2 - rail.parentNode.getBoundingClientRect().top) + 'px';
+      hint.hidden = false;
+    };
+    rail.addEventListener('pointerover', showHint);
+    rail.addEventListener('focusin', showHint);
+    rail.addEventListener('pointerleave', hideHint);
+    rail.addEventListener('focusout', hideHint);
+    rail.addEventListener('scroll', hideHint, { passive: true });
+  }
+  // Keep the active title in place while keyboard focus is on its actions.
+  hero.addEventListener('focusin', e => {
+    if (!isTouchOnly && (e.target.closest('.slide-actions') ||
+        (e.target.closest('#heroQueue, #carouselDots') && (isMzTV() || (window.CSS && CSS.supports('selector(:focus-visible)') && e.target.matches(':focus-visible')))))) pauseAutoSlide('focus');
+    else resumeAutoSlide('focus');
+  });
+  hero.addEventListener('focusout', e => {
+    if (!hero.contains(e.relatedTarget)) resumeAutoSlide('focus');
+  });
+
   // Hold autoplay only while the pointer is over something clickable, so
   // resting the cursor on the artwork no longer freezes the carousel.
   if (!isMzTV() && !isTouchOnly) {
@@ -11008,7 +11129,7 @@ function renderWatchlist() {
   renderMovies(watchlist);
   if (!watchlist.length) {
     const grid = document.getElementById('movieGrid');
-    if (grid) grid.innerHTML = '<div class="no-results"><h3>Your watchlist is empty</h3><p>Open a title and choose Watchlist to save it here.</p></div>';
+    if (grid) grid.innerHTML = '<div class="no-results"><h3>Your watchlist is empty</h3><p>Use the bookmark on a featured title or choose Watchlist on any movie or series.</p></div>';
   }
 }
 function clearWatchlist() {
@@ -12336,17 +12457,13 @@ function mzYieldToPaint() {
   panel.setAttribute('aria-modal', 'true');
   panel.setAttribute('aria-label', 'Navigation');
   panel.setAttribute('inert', '');
-  /*  The header reuses .nav-logo-mark verbatim — the same gold medallion element
-      the navbar uses — so the panel cannot drift out of step with the bar's brand
-      lockup when one of the two is restyled. */
   panel.innerHTML = `
     <div class="mz-mp-inner">
       <div class="mz-mp-header">
         <span class="mz-mp-brand">
-          <span class="nav-logo-mark">MZ</span>
+          <img class="mz-monogram" src="/moviezone-logo.webp?v=3" width="38" height="34" alt="">
           <span class="mz-mp-brandcopy">
             <span class="mz-mp-name">MOVIEZONE</span>
-            <span class="mz-mp-tag">Cinema Club</span>
           </span>
         </span>
         <button class="mz-mp-close" type="button" aria-label="Close menu">
@@ -12358,9 +12475,6 @@ function mzYieldToPaint() {
           `<a href="${a.getAttribute('href') || '#'}" class="mz-mp-link${a.classList.contains('active') ? ' active' : ''}" data-idx="${i}"${a.closest('[data-tv-hide]') ? ' data-tv-hide' : ''} style="--i:${i}">${(a.dataset.label || a.textContent).trim()}</a>`
         ).join("")}
       </nav>
-      <div class="mz-mp-footer">
-        <span>Cinema Club</span>
-      </div>
     </div>
   `;
   document.body.appendChild(panel);
@@ -12719,7 +12833,8 @@ function showToast(msg) {
   if (!t) return;
   t.textContent = msg;
   t.classList.add('show');
-  setTimeout(() => { t.classList.remove('show'); }, 3000);
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => { t.classList.remove('show'); }, 2400);
 }
  
 // TV REMOTE NAVIGATION moved to tv-mode.js (D-pad, Back, Page/Channel, Media keys).

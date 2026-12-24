@@ -56,6 +56,25 @@ check('every manifest.json icon resolves on disk', unresolved.length === 0,
   unresolved.length ? unresolved.map(x => x.src).join(', ') : `${manifest.icons.length} icons checked`);
 
 // ── verifyPwaAssets() must now pass and stay silent ──
+const home = require('fs').readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+const page = require('./seo-ssr').renderBrowseIndexPage({});
+const searchIcon = manifest.icons.find(i => i.sizes === '192x192').src;
+for (const [label,html] of [['home', home], ['browse', page]]) {
+  const links = Array.from(html.matchAll(/<a class="(?:nav-logo(?: footer-logo)?|brand)"[^>]*>([\s\S]*?)<\/a>/g), match => match[1]);
+  check(label + ' has one mark and one wordmark per brand link', links.length === 2 && links.every(link =>
+    (link.match(/<(?:img|svg)\b/g) || []).length === 1 &&
+    link.replace(/<[^>]+>/g, '').trim() === 'MOVIEZONE'), links.length + ' brand links');
+  const marks = Array.from(html.matchAll(/<img class="mz-monogram" src="([^"]+)"/g), match => match[1]);
+  check(label + ' header and footer share the same monogram', marks.length === 2 && marks[0] === marks[1] &&
+    !!resolveAsset(assetPathFromUrl(marks[0])), marks.join(', '));
+  check(label + ' links a high-resolution search icon',html.includes('rel="icon" type="image/png" sizes="192x192" href="' + searchIcon + '"'), searchIcon);
+}
+for (const entry of manifest.icons) {
+  const image = require('fs').readFileSync(resolveAsset(assetPathFromUrl(entry.src)));
+  const size = image.readUInt32BE(16) + 'x' + image.readUInt32BE(20);
+  check(entry.src + ' matches declared PNG dimensions',size === entry.sizes,size);
+}
+
 const warnings = [];
 const originalWarn = console.warn;
 console.warn = (...args) => warnings.push(args.join(' '));
