@@ -7055,6 +7055,36 @@ html[data-mz-tv="true"] .cat-group-menu {
   line-height: 1;
 }
 
+.srv-toon {
+  border-color: #b496ff75;
+  background: radial-gradient(ellipse at top left,#9461ff42,transparent 75%),linear-gradient(115deg,#19172c,#10262d);
+}
+.srv-toon:hover { border-color: #c6a8ff; }
+.srv-toon .srv-card__name::before {
+  content: '✦';
+  margin-right: .35em;
+  color: #ffda8e;
+}
+.srv-toons {
+  color: #80f4e0;
+  background: #32dfc418;
+  border-color: #32dfc452;
+}
+.srv-toon .srv-badge { padding-inline: 3px; letter-spacing: 0; font-size: 8.5px; gap: 2px; }
+.srv-toon .srv-card__badges { gap: 3px; }
+.srv-toon .srv-badge svg { width: 8px; height: 8px; }
+@media (min-width: 601px) {
+  .srv-card.srv-toon { padding-inline: 9px; }
+  .srv-toon .srv-card__inner { gap: 3px; }
+}
+@media (max-width: 319px) {
+  .srv-card.srv-toon { flex-direction: column !important; }
+}
+@media (max-width: 1024px) {
+  .srv-toon .srv-badge svg { display: none; }
+  .srv-toon .srv-badge { font-size: 8px; }
+}
+
 .srv-badge--4k {
   background: rgba(34, 211, 238, 0.12);
   border-color: rgba(34, 211, 238, 0.32);

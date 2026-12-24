@@ -1735,8 +1735,10 @@ function renderExternalSources(id, srcIdx, lang) {
     const badges = [];
     if (s.is4K) badges.push('<span class="srv-badge srv-badge--4k"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>4K</span>');
     if (s.anime) badges.push('<span class="srv-badge srv-badge--anime"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z"/></svg>ANIME</span>');
+    if (s.toon) badges.push('<span class="srv-badge srv-toons"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="16" height="12" rx="4"/><path d="m6 2 4 4 4-4M7 10v3m6-3v3"/></svg>CARTOON</span>');
     if (s.dubbed) badges.push('<span class="srv-badge srv-badge--dub"><svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>DUB</span>');
     return '<button class="srv-card player-chip--source'
+      + (s.toon ? ' srv-toon' : '')
       + (s.is4K ? ' srv-card--4k' : '')
       + (s.anime ? ' srv-card--anime' : '')
       + (s.dubbed ? ' srv-card--dubbed' : '')
