@@ -16,12 +16,13 @@ async function check(name, fn) {
   try { await fn(); passed++; console.log('PASS ' + name); }
   catch (e) { failed++; console.error('FAIL ' + name + '\n' + e.stack); }
 }
-function loadServer() {
+function loadServer(nexusStatus) {
   const errors = [];
   const sandbox = {
     require(id) {
       if (id === './instrument.js' || id === 'dotenv') return { config() {} };
       if (id === '@sentry/node') return { setupExpressErrorHandler() {}, captureException() {} };
+      if (id === './nexus-status' && nexusStatus) return nexusStatus;
       return localRequire(id);
     },
     module: { exports: {} }, __dirname, __filename: __dirname + '/server.js',
@@ -54,6 +55,35 @@ function get(server, url) {
   });
 }
 (async () => {
+  await check('Nexus status caches a quota error only until reset and recovers on the same host', async () => {
+    let now = Date.UTC(2026, 11, 24, 23, 59, 10);
+    const requests = [];
+    const probe = { module: {}, AbortController, setTimeout, clearTimeout, Date: { now: () => now },
+      async fetch(url, opts) {
+        requests.push([url, opts.method, opts.redirect]);
+        if (requests.length === 3) throw new Error('offline');
+        return new Response(null, { status: requests.length === 1 ? 429 : 200 });
+      }
+    };
+    vm.runInNewContext(fs.readFileSync(__dirname + '/nexus-status.js', 'utf8'), probe);
+    const i = loadServer(probe.module.exports);
+    const server = i.app.listen(0, '127.0.0.1');
+    try {
+      await new Promise(resolve => server.once('listening', resolve));
+      const checkStatus = () => get(server, '/api/nexus-status');
+      const first = await checkStatus();
+      assert.equal(first.status, 200);
+      assert.deepEqual(first.data, { limited: true, retryInMs: 50000 });
+      now += 10000;
+      assert.equal((await checkStatus()).data.retryInMs, 40000);
+      assert.deepEqual(requests, [['https://www.moviesnexus.fun/', 'HEAD', 'manual']]);
+      now += 40000;
+      assert.equal((await checkStatus()).data.limited, false);
+      now += 61000;
+      assert.equal((await checkStatus()).data.limited, false);
+      assert.equal(requests.length, 3);
+    } finally { server.close(); i.close(); }
+  });
   await check('real NodeCache maxKeys throws for both insertion and replacement at capacity', () => {
     const c = new NodeCache({ maxKeys: 1, checkperiod: 0 });
     try {

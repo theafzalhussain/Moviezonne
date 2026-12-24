@@ -84,6 +84,9 @@ function makeSandbox(sources, animeIds) {
     block('function adaptivePlayerTimeout('),
     'let _mzTriedSources = new Set();',
     block('function resetTriedSources('),
+    line('const RETIRED_SOURCE_SLOTS ='),
+    block('function savedSourceIdx('),
+    block('function setSelectedSourceIdx('),
     block('function getSelectedSourceIdx('),
     'globalThis.__api = { playerHealth, recordPlayerLoad, recordPlayerFailure, playerCost,'
       + ' recordPlayerPlayed, playerNeverPlayed,'
@@ -371,6 +374,98 @@ function realPlayerOrigins() {
   return { sources, movie, tv };
 }
 
+it('Phantom uses the current ScreenScape host for movies and episodes', () => {
+  const { sources } = realPlayerOrigins();
+  const phantom = sources.find(s => s.name === 'Phantom Multi');
+  assert.ok(phantom && phantom.dubbed && phantom.is4K);
+  assert.strictEqual(phantom.url(550, 'hi', 'movie'),
+    'https://screenscape.me/embed?tmdb=550&type=movie&lan=hindi');
+  assert.strictEqual(phantom.url(550, 'en', 'movie'),
+    'https://screenscape.me/embed?tmdb=550&type=movie');
+  assert.strictEqual(phantom.url(1399, 'hi', 'tv', 3, 7),
+    'https://screenscape.me/embed?tmdb=1399&type=tv&s=3&e=7&lan=hindi');
+  const html = fs.readFileSync(require.resolve('./index.html'), 'utf8');
+  assert.ok(html.includes('href="https://screenscape.me"'));
+  assert.ok(!html.includes('nxsha.screenscape.me'));
+});
+
+it('retiring Turbo Stream and MultiLang HD preserves other saved slots', () => {
+  const { sources } = realPlayerOrigins();
+  assert.ok(!sources.some(s => s.name === 'Turbo Stream' || s.url.toString().includes('moviesapi.vip')));
+  assert.strictEqual(sources.filter(s => s.name === 'MultiLang HD').length, 1);
+  const { sandbox } = makeSandbox(sources, new Set());
+  const key = 'moviezone.playerSourceIdx';
+  for (const slot of [8, 11]) {
+    sandbox.localStorage.setItem(key, String(slot));
+    assert.strictEqual(sandbox.savedSourceIdx(), -1);
+  }
+  for (const [slot, name] of [[3, 'Nexus 4K'], [4, 'MultiLang HD'], [6, 'Phantom Multi'], [9, 'VidFast 4K'],
+    [10, 'Pro Stream'], [12, 'Anime/Toon Hindi'], [13, 'Hindi Dub 4K']]) {
+    sandbox.localStorage.setItem(key, String(slot));
+    const idx = sandbox.savedSourceIdx();
+    assert.strictEqual(sources[idx].name, name);
+    sandbox.localStorage.removeItem(key);
+    sandbox.setSelectedSourceIdx(idx);
+    assert.strictEqual(sandbox.localStorage.getItem(key), String(slot));
+  }
+});
+
+it('renamed players retain history without inheriting the retired server stats', () => {
+  const { api, sandbox } = fresh();
+  sandbox.localStorage.setItem('mz_player_health_v1', JSON.stringify({
+    'Hindi Dub HD': { ok: 7 }, 'Hindi Dub S3': { ok: 8 }, 'MultiLang HD': { ok: 1 }
+  }));
+  assert.strictEqual(api.playerHealth()['MultiLang HD'].ok, 7);
+  assert.strictEqual(api.playerHealth()['Hindi Dub 4K'].ok, 8);
+});
+
+it('MultiLang HD keeps the Olly stats across capitalization and reloads', () => {
+  const { api, sandbox } = fresh();
+  const key = 'mz_player_health_v1';
+  sandbox.localStorage.setItem(key, JSON.stringify({ 'Multilang HD': { ok: 3 }, 'MultiLang HD': { ok: 1 } }));
+  assert.strictEqual(api.playerHealth()['MultiLang HD'].ok, 3);
+  const next = fresh();
+  next.sandbox.localStorage.setItem(key, JSON.stringify(api.playerHealth()));
+  assert.strictEqual(next.api.playerHealth()['MultiLang HD'].ok, 3);
+});
+
+it('Hindi Dub 4K opens the exact Olly S3 player directly for movies and episodes', () => {
+  const { sources } = realPlayerOrigins();
+  const direct = sources.filter(s => s.name === 'Hindi Dub 4K');
+  assert.strictEqual(direct.length, 1);
+  const [s3] = direct;
+  assert.ok(s3.dubbed && s3.is4K);
+  assert.strictEqual(s3.url(7508, 'hi', 'movie'),
+    'https://vidstuck.cc/embed/movie/7508?server=centaurus&dubLang=hi');
+  assert.strictEqual(s3.url(82728, 'en', 'tv', '2', '5'),
+    'https://vidstuck.cc/embed/tv/82728/2/5?server=centaurus&dubLang=hi');
+  assert.strictEqual(s3.url(82728, 'hi', 'tv'),
+    'https://vidstuck.cc/embed/tv/82728/1/1?server=centaurus&dubLang=hi');
+});
+
+it('MultiLang HD opens OllyEmbed on S6 for movies and episodes', () => {
+  const { sources } = realPlayerOrigins();
+  const hd = sources.find(s => s.name === 'MultiLang HD');
+  const movie = hd.url(969681, 'hi', 'movie');
+  assert.strictEqual(movie, 'https://ollyembed.pages.dev/movie/969681?server=06');
+  // Olly uses an exact ID match first, then reads a one-based position.
+  const param = new URL(movie).searchParams.get('server');
+  for (const ids of [[], [1, 2, 3, 4, 6, 7, 9]]) {
+    const match = ids.findIndex(id => String(id) === param);
+    const selected = match === -1 ? parseInt(param, 10) : match + 1;
+    assert.strictEqual(selected, 6, 'S6 must remain selected after the server list is cached');
+  }
+  assert.strictEqual(hd.url(82728, 'en', 'tv', '2', '5'),
+    'https://ollyembed.pages.dev/tv/82728/2/5?server=06');
+});
+
+it('Nexus keeps its own Vidara movie and episode routes', () => {
+  const { sources } = realPlayerOrigins();
+  const nexus = sources.find(s => s.name === 'Nexus 4K');
+  assert.strictEqual(nexus.url(7508, 'hi', 'movie'), 'https://www.moviesnexus.fun/movie/7508?sv=vidara');
+  assert.strictEqual(nexus.url(82728, 'hi', 'tv', 2, 5), 'https://www.moviesnexus.fun/tv/82728/2/5?sv=vidara');
+});
+
 it('every shipped server yields a warmable origin', () => {
   const { sources, movie } = realPlayerOrigins();
   assert.ok(sources.length >= 8, 'only ' + sources.length + ' servers found');
@@ -467,11 +562,7 @@ it("index.html's provider dns-prefetch hints match the shipped servers exactly",
  *
  *  It used to be asserted as "the TV origin set is a subset of the MOVIE origin
  *  set", which is only the same thing while every server happens to use one host
- *  for both types. MultiLang HD does not: films go to peachify.top, which is the
- *  one provider measured to actually resolve a stream for Hindi titles, and
- *  episodes go to moviesapi.vip, because peachify's /embed/tv route answers 200
- *  and then resolves nothing on every series tried. So the old assertion failed on
- *  a change that does not break the invariant at all.
+ *  for both types. A provider can use different origins for films and episodes.
  *
  *  It is now asserted directly: whatever origins the movie AND tv branches produce,
  *  playerHostOrigins() must cover all of them. That is a strictly stronger check —

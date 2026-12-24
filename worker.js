@@ -47,6 +47,7 @@ import ottCharts from './ott-charts.js';
 /*  Toon Hindi — the anime + cartoon player resolver, shared with server.js the
  *  same way. See toon-resolver.js for where the player comes from. */
 import toonResolver from './toon-resolver.js';
+import nexusStatus from './nexus-status.js';
 
 import {
   RECORD_SIZE,
@@ -1726,6 +1727,11 @@ async function routeApi(request, env, ctx, url) {
   if (pathname === '/api/ott/charts') {
     if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405);
     return handleOttCharts(request, env, ctx, url);
+  }
+
+  if (pathname === '/api/nexus-status') {
+    if (request.method !== 'GET') return json({ error: 'Method not allowed' }, 405);
+    return json(await nexusStatus());
   }
 
   /*  Toon Hindi (anime + cartoons). GET-only; the upstreams are fixed inside

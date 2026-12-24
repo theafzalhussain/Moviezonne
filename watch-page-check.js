@@ -95,6 +95,22 @@ const movieHtml = seo.renderWatchPage(MOVIE, 'movie', {});
 check('movie default avoids VidRift and explicit server links retain their indices',
   !movieHtml.includes('<iframe src="https://embed.vidrift.net/') &&
   seo.renderWatchPage(MOVIE, 'movie', { source: '0' }).includes('<iframe src="https://embed.vidrift.net/embed/movie/' + MOVIE.id));
+check('Turbo Stream is absent and VidFast keeps its original episode link',
+  !movieHtml.includes('Turbo Stream') && !movieHtml.includes('player.vidlove.cc') &&
+  seo.renderWatchPage(TV, 'tv', { source: '4', season: 2, episode: 5 })
+    .includes('https://vidfast.vc/tv/1396/2/5?') &&
+  seo.renderWatchPage(TV, 'tv', {}).includes('?s=4&amp;season=1&amp;episode=1'));
+check('MultiLang HD keeps the OllyEmbed picker and starts on S6',
+  seo.renderWatchPage(MOVIE, 'movie', { source: '1' })
+    .includes('<iframe src="https://ollyembed.pages.dev/movie/' + MOVIE.id + '?server=06"') &&
+  seo.renderWatchPage(TV, 'tv', { source: '1', season: 2, episode: 5 })
+    .includes('<iframe src="https://ollyembed.pages.dev/tv/1396/2/5?server=06"'));
+check('direct S3 links keep the Hindi preference and the requested episode',
+  seo.renderWatchPage(MOVIE, 'movie', { source: '5' })
+    .includes('<iframe src="https://vidstuck.cc/embed/movie/' + MOVIE.id + '?server=centaurus&amp;dubLang=hi"') &&
+  seo.renderWatchPage(TV, 'tv', { source: '5', season: 2, episode: 5 })
+    .includes('<iframe src="https://vidstuck.cc/embed/tv/1396/2/5?server=centaurus&amp;dubLang=hi"') &&
+  movieHtml.includes('?s=5">Hindi Dub 4K</a>'));
 check('the movie watch page renders a document',
   /^<!DOCTYPE html>/.test(movieHtml) && movieHtml.length > 1000);
 check('the player iframe is present in the HTML, no JS required',
@@ -142,7 +158,9 @@ check('the ad loader cannot block the player',
 check('every alternate server is offered as a link',
   (movieHtml.match(/class="srv"/g) || []).length === 1
   && seo.WATCH_SOURCES.every(function (s, i) {
-    return s.defaultMovie ? movieHtml.includes('<span aria-current="true">' + s.name + '</span>') : movieHtml.includes('?s=' + i);
+    const slot = i >= 3 ? i + 1 : i; // Public slot 3 was retired.
+    return s.defaultMovie ? movieHtml.includes('<span aria-current="true">' + s.name + '</span>')
+      : movieHtml.includes('?s=' + slot + '">' + s.name + '</a>');
   }),
   'a blocked host must be escapable without JS');
 check('the current server is marked, not linked',

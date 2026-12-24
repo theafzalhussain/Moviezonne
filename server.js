@@ -1137,6 +1137,11 @@ app.get('/ping', (req, res) => {
   res.status(200).send('Pong! Server is awake.');
 });
 
+const nexusStatus = require('./nexus-status');
+app.get('/api/nexus-status', apiLimiter, async (req, res) => {
+  res.set('Cache-Control', 'no-store').json(await nexusStatus());
+});
+
 // TMDB connectivity diagnostics — shows which upstream host is in use and why.
 app.get('/api/tmdb-health', (req, res) => {
   res.json({

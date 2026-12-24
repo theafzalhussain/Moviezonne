@@ -1298,7 +1298,7 @@ function ensureAnilistThenReload(m, season, srcIdx, lang, quality, type) {
 // OmniPlay/VidRift only, see frameReferrerPolicy()).
 
 /*  ── TOON HINDI: the app's side of the server ──────────────────────────────
- *  The server itself is the last entry in playerSources; toon-resolver.js has
+ *  The server is marked with toon: true in playerSources. toon-resolver.js has
  *  the full story. Its frame loads our own /api/toon/embed: the Toon Hindi
  *  player, a source bar (Hindi libraries first, then backups) over the actual
  *  player. The URL is the same string whether or not the title was ever looked
@@ -1442,33 +1442,18 @@ const playerSources = [
       : `https://www.viduki.net/2/movie/${id}`;
   }},
 
-  // S15 — moviesnexus.fun, Olly's "Nexus" on its vidara source: 1920x1080 on every
-  // title measured, and the fastest of the three to a first frame (~8-20s).
-  { name: 'Nexus 4K', dubbed: true, is4K: true, anime: true, url: (id, lang, type, s, e) => {
-    return type === 'tv'
-      ? `https://www.moviesnexus.fun/tv/${id}/${s}/${e}?sv=vidara`
-      : `https://www.moviesnexus.fun/movie/${id}?sv=vidara`;
+  // Nexus has a shared request quota. Only navigate on actual playback.
+  { name: 'Nexus 4K', dubbed: true, is4K: true, anime: true, nexus: true, patience: 8500,
+    skip: () => Date.now() < nexusLimitedUntil,
+    url: (id, lang, type, s, e) => {
+      return type === 'tv'
+        ? `https://www.moviesnexus.fun/tv/${id}/${s}/${e}?sv=vidara`
+        : `https://www.moviesnexus.fun/movie/${id}?sv=vidara`;
   }},
 
-  /*  Hindi Dub HD — replaces VidSrc HD (vidsrc.su), removed by request: it was the
-   *  weakest chip in the list for this audience (no Hindi, and it refused to run
-   *  inside Android in-app browsers).
-   *
-   *  Built for one job — Hindi audio on every kind of title — and routed by type,
-   *  like MultiLang HD, because no single provider was best at all three:
-   *
-   *    films & series  ollyembed.pages.dev ?server=Hindi — its dedicated Dual Audio
-   *                    / Hindi server. Measured: Endgame (variants to 1012p),
-   *                    Inception (to 800p), 3 Idiots, Game of Thrones S1E1 720p.
-   *    anime           vidnest.fun /anime/{anilist}/{ep}/hindi — VidNest's own Hindi
-   *                    dub route. Measured: One Piece ep1 (to 1080p), Jujutsu Kaisen
-   *                    ep1 720p, Attack on Titan ep1 720p.
-   *
-   *  Until an anime's AniList id is known the episode plays on VidNest's TMDB route,
-   *  and `anilist: true` lets ensureAnilistThenReload() upgrade it to the Hindi
-   *  route once the id resolves (openModal pre-resolves it, so usually it already is).
-   *  No 4K badge: nothing here was measured above 1080p. */
-  { name: 'Hindi Dub HD', dubbed: true, anime: true, anilist: true,
+  // Olly matches exact IDs before one-based menu positions. Its cached list
+  // assigns ID 6 to S5. Keep the leading zero so both lists select position 6.
+  { name: 'MultiLang HD', dubbed: true, anime: true, anilist: true,
     url: (id, lang, type, s, e) => {
       const m = currentModalMovie;
       if (isAnimeContent(m)) {
@@ -1481,8 +1466,8 @@ const playerSources = [
           : `https://vidnest.fun/movie/${id}`;
       }
       return type === 'tv'
-        ? `https://ollyembed.pages.dev/tv/${id}/${s}/${e}?server=Hindi`
-        : `https://ollyembed.pages.dev/movie/${id}?server=Hindi`;
+        ? `https://ollyembed.pages.dev/tv/${id}/${s}/${e}?server=06`
+        : `https://ollyembed.pages.dev/movie/${id}?server=06`;
     }},
 
   // S2 — nxsha.space, Olly's "Hindi v2": a Nitro multi-audio source with a Hindi
@@ -1493,13 +1478,12 @@ const playerSources = [
       ? `https://nxsha.space/embed/tv/${id}/${s}/${e}?lang=hi`
       : `https://nxsha.space/embed/movie/${id}?lang=hi`;
   }},
-  // S12 — nxsha.screenscape.me, Olly's "Phantom": one embed resolving across ~18
-  // upstreams (Sealx, Nitro, HINDI, Tamil, 4KELITE ...). Olly keys it on IMDb; the
-  // provider documents `tmdb=` as well, which is the id this app always has.
+  // Phantom uses ScreenScape's root domain for both TMDB routes.
   { name: 'Phantom Multi', dubbed: true, is4K: true, url: (id, lang, type, s, e) => {
+    const audio = lang === 'hi' ? '&lan=hindi' : '';
     return type === 'tv'
-      ? `https://nxsha.screenscape.me/embed?tmdb=${id}&type=tv&s=${s}&e=${e}`
-      : `https://nxsha.screenscape.me/embed?tmdb=${id}&type=movie`;
+      ? `https://screenscape.me/embed?tmdb=${id}&type=tv&s=${s}&e=${e}${audio}`
+      : `https://screenscape.me/embed?tmdb=${id}&type=movie${audio}`;
   }},
 
   // 🌸 ANIME SPECIALIST: AnimePahe mirror — purane/long-running anime & cartoons ke liye best
@@ -1526,25 +1510,6 @@ const playerSources = [
   //   const base = `https://embed.smashystream.com/playere.php?tmdb=${id}`;
   //   return type === 'tv' ? `${base}&season=${s}&episode=${e}` : base;
   // }},
-  /*  Turbo Stream — the provider behind this chip rebranded, and the old address is
-   *  now a two-hop detour rather than a home:
-   *
-   *    111movies.com/movie/550  -> 301 -> 111movies.net/movie/550
-   *                             -> 302 -> player.vidlove.cc/embed/movie/550
-   *
-   *  Nothing on the served page mentions 111movies any more; it identifies itself
-   *  as vidlove throughout. So both hops were pure latency, and worse, the host
-   *  playerHostOrigins() was warming (111movies.com) is one that never serves a
-   *  frame. Straight to the end of the chain: ~0.07s to first byte against ~0.39s
-   *  through the redirects. Note the new route carries an /embed/ segment, which
-   *  the old one did not. The chip name is unchanged so the learned ranking keeps
-   *  the history it has for this provider. */
-  { name: 'Turbo Stream', dubbed: true, url: (id, lang, type, s, e) => {
-    return type === 'tv'
-      ? `https://player.vidlove.cc/embed/tv/${id}/${s}/${e}`
-      : `https://player.vidlove.cc/embed/movie/${id}`;
-  }},
-  
     { name: 'VidFast 4K', dubbed: true, is4K: true, url: (id, lang, type, s, e) => {
     const opts = `autoPlay=true&theme=FFC107&title=true&poster=true&autoNext=true&nextButton=true&lang=${lang}`;
     return type === 'tv'
@@ -1607,73 +1572,6 @@ const playerSources = [
       + `?lang=${lang}` + (at ? '&startAt=' + at : '');
   }},
 
-  /*  ══════════════════════════════════════════════════════════════════════
-   *  #9: MultiLang HD — replaces VidCore HD, which is blocked, not slow
-   *  ══════════════════════════════════════════════════════════════════════
-   *  vidcore.io no longer reaches a player at all. Driven in real Chrome inside a
-   *  real unsandboxed iframe with our own Referer, the embed document answers
-   *
-   *      403  "Attention Required! | Cloudflare"
-   *      "Sorry, you have been blocked — You are unable to access vidcore.io"
-   *
-   *  and the frame's only other network activity is that challenge page. Note that
-   *  a plain server-side fetch of the same URL still returns 200 with a 50 KB
-   *  player document, which is exactly why this was not caught earlier: the status
-   *  code lies. Only a browser gets the block, because only a browser presents the
-   *  fingerprint Cloudflare is filtering on. Every reachability check in this app
-   *  was passing while no viewer could ever see video.
-   *
-   *  ── WHY TWO PROVIDERS BEHIND ONE CHIP ──
-   *  The replacement was chosen on measured playback, not on a landing page: each
-   *  candidate was loaded in a real iframe and its network traffic read over the
-   *  DevTools Protocol, so the pass mark is "an HLS manifest resolved AND media
-   *  segments were actually fetched". Sixteen other providers were tried and
-   *  produced no stream at all from this network (vidsrcapi, vidsrc.cc/to/net/vip,
-   *  cinemaos, vidbinge, streamflizo, smashy, letsembed, nunflix, vidapi.xyz,
-   *  moviee, multiembed, yapgrid, vidjoy — the last of which is now a parked
-   *  domain). Two survived, and they are good at opposite things:
-   *
-   *                     movies      TV        first segment
-   *      peachify.top   5 of 5      0 of 2    2.2-5.0s  (avg 3.7s)
-   *      moviesapi.vip  3 of 5      3 of 4    3.3-9.5s  (avg 5.9s)
-   *
-   *  peachify is both faster and perfect on films, and it is the one that actually
-   *  carries the feature this slot was asked for: its player reads the audio tracks
-   *  out of the HLS manifest and exposes them as a switchable Audio menu, with a
-   *  documented `default_dub` preference — real multi-audio, verified playing on
-   *  3 Idiots, Dangal and Animal as well as on Endgame and Interstellar. Its TV
-   *  route is simply not there: /embed/tv/{id}/{s}/{e} answers 200 and then resolves
-   *  nothing, on Breaking Bad, Stranger Things and House of the Dragon, and the two
-   *  alternative route shapes its docs hint at behave the same. So episodes go to
-   *  moviesapi.vip, which resolved 15-32 segments on three of four series.
-   *
-   *  Routing by type inside one url() is how several entries here already work —
-   *  OmniPlay splits anime/tv/movie, AnimePahe splits anime/everything-else — so
-   *  this keeps the server list the same length and the chip count unchanged.
-   *
-   *  Both are ad-library-free in the traffic capture: peachify pulls only its own
-   *  origin plus fonts and Cloudflare insights, and moviesapi pulls TMDB and
-   *  OpenSubtitles for metadata and subtitles. That is one fewer ad-heavy provider
-   *  than the entry it replaces.
-   *
-   *  The chip is renamed from 'VidCore HD' on purpose: the health ranking keys its
-   *  per-server history off the name, and 'VidCore HD' has been recording load
-   *  successes for a Cloudflare block page. A new key lets this compete on its real
-   *  3.7s from the first visit instead of inheriting that false-positive history.
-   *
-   *  ── Oct 2026: films moved off peachify.top ──
-   *  peachify.top's origin is gone: Cloudflare answers 523 "origin unreachable" on
-   *  every path, which is exactly the reported "web series play, movies don't" —
-   *  episodes were already on moviesapi.vip. Its /movie route was re-measured and
-   *  now plays: Endgame 1920x800, 3 Idiots 1920x816, RRR 1920x1012, with Hindi
-   *  sources in its server menu. Both types now share one provider and one host.
-   */
-  { name: 'MultiLang HD', dubbed: true, is4K: true, url: (id, lang, type, s, e) => {
-    return type === 'tv'
-      ? `https://moviesapi.vip/tv/${id}/${s}/${e}`
-      : `https://moviesapi.vip/movie/${id}`;
-  }},
-
   // 🔁 Cinextream (cinextream.net) ka domain dead ho gaya (DNS record hi nahi bacha),
   //    uski jagah VidFast — 4K/multi-audio, tez CDN, movies + series dono
   //    Host is vidfast.vc: vidfast.pro now only 301s here, and the page identifies
@@ -1696,10 +1594,6 @@ const playerSources = [
    *                     cartoons the libraries lack, so every title plays HERE.
    *  The viewer switches between them inside the player; this server never
    *  sends anyone to another one (the mz-toon listener above).
-   *
-   *  Last in the array on purpose: every server before it keeps its index, so
-   *  saved picks (moviezone.playerSourceIdx) and learned health stay attached
-   *  to the servers they were measured on.
    *
    *  `toon`: picked by the app itself only for animated titles (isCartoonContent —
    *  anime included) — though it is OFFERED on every title, like the other
@@ -1724,6 +1618,14 @@ const playerSources = [
       const page = (typeof location !== 'undefined' && /^https?:$/.test(location.protocol)) ? location.href : 'https://moviezone.dev/';
       return new URL(api + '/embed?type=' + (tv ? 'tv' : 'movie') + '&id=' + encodeURIComponent(id)
         + (tv ? '&s=' + (parseInt(s, 10) || 1) + '&e=' + (parseInt(e, 10) || 1) : '') + '&autoplay=1', page).href;
+    }},
+
+  // OllyEmbed's live S3 button opens VidStuck directly with these two options.
+  // Append to preserve every existing saved player slot. No hidden autoplay.
+  { name: 'Hindi Dub 4K', dubbed: true, is4K: true, anime: true, s3: true, patience: 12000,
+    url: (id, lang, type, s = 1, e = 1) => {
+      const path = type === 'tv' ? 'tv/' + id + '/' + (s || 1) + '/' + (e || 1) : 'movie/' + id;
+      return 'https://vidstuck.cc/embed/' + path + '?server=centaurus&dubLang=hi';
     }}
 ];
 
@@ -1812,34 +1714,20 @@ function renderExternalSources(id, srcIdx, lang) {
   const ext = document.getElementById('externalSources');
   if (!ext) return;
 
-  /*  ── ONE SECTION, NOT TWO (Sep 2026) ──
-   *
-   *  The servers used to be split into "Premium 4K • Hindi Dub" (is4K || anime) and
-   *  "HD Streams • Multi-Audio" (everything else), and the second box is gone by
-   *  request: all eleven servers now live in the premium box.
-   *
-   *  The two arrays are KEPT even though there is one section, and that is for
-   *  ordering rather than grouping — concatenating them preserves exactly the
-   *  on-screen order the split produced, so the 4K and anime servers still come
-   *  first and the four that moved up (VidSrc HD, Turbo Stream, Pro Stream, Premium
-   *  Mirror) follow them instead of interleaving. Merging by raw declared index
-   *  would have shuffled MultiAudio 4K down behind Turbo Stream for no reason.
-   *
-   *  NO BADGES WERE CHANGED. It would have been one line to set is4K on the four
-   *  that moved and make the heading literally true, and it would have been a lie
-   *  on the card: none of them was measured at 2160p. They keep DUB only, so the
-   *  per-card badges stay an honest description of each server while the heading
-   *  stays the one asked for. buildServerCard's tooltip is likewise untouched and
-   *  still says "Hindi Dubbed + Multi-Audio" for them rather than claiming 4K.
-   */
-  /*  Chips are rendered in the exact declared order of `playerSources` (no
-   *  is4K/anime partition), so the on-screen sequence matches the array 1:1.
-   *  `_idx` is still the true declared index, so playback/active-chip logic is
-   *  unaffected — only the visual order follows the array now. */
+  // Sort only the displayed copies. Saved picks and retries use the original indices.
+  const order = [
+    'OmniPlay 4K', 'Flicky Stream', '4K Ultra HD', 'MultiLang HD',
+    'Phantom Multi', 'Hindi Dub 4K', 'Nexus 4K', 'Nitro Hindi',
+    'VidFast 4K', 'AnimePahe HD', 'Pro Stream', 'Anime/Toon Hindi'
+  ];
+  const rank = s => order.includes(s.name) ? order.indexOf(s.name) : order.length;
   const allServers = playerSources.map((s, i) => ({ ...s, _idx: i }));
+  allServers.sort((a, b) => rank(a) - rank(b));
 
   function buildServerCard(s) {
-    const tip = s.toon
+    const tip = s.s3
+      ? 'Olly S3 • Direct player • Hindi preferred when available'
+      : s.toon
       ? 'Anime + Cartoons • Hindi first, multi-audio • backups built in'
       : s.anime
       ? 'All-Rounder: Anime + Cartoons + Movies + Series (Hindi Dub supported)'
@@ -2004,6 +1892,16 @@ function playerHealth() {
   try {
     _mzPlayerHealth = JSON.parse(localStorage.getItem(MZ_PLAYER_HEALTH_KEY)) || {};
   } catch (e) { _mzPlayerHealth = {}; }
+  // Carry over each renamed player's own history, excluding the retired MultiLang HD.
+  const h = _mzPlayerHealth;
+  if (!h._ollyS6) {
+    delete h['MultiLang HD'];
+    h._ollyS6 = true;
+  }
+  for (const [oldName, newName] of [['Multilang HD', 'MultiLang HD'], ['Hindi Dub HD', 'MultiLang HD'], ['Hindi Dub S3', 'Hindi Dub 4K']]) {
+    if (h[oldName] && !h[newName]) h[newName] = h[oldName];
+    delete h[oldName];
+  }
   return _mzPlayerHealth;
 }
 
@@ -2169,10 +2067,19 @@ function adaptivePlayerTimeout(name) {
 let _mzTriedSources = new Set();
 function resetTriedSources() { _mzTriedSources = new Set(); }
 
+// Keep saved choices compatible with clients from before either removal.
+// These are persistent slots, not the positions in the current player list.
+const RETIRED_SOURCE_SLOTS = [8, 11]; // Turbo Stream, MultiLang HD
+function savedSourceIdx() {
+  try {
+    const slot = parseInt(localStorage.getItem('moviezone.playerSourceIdx'), 10);
+    if (RETIRED_SOURCE_SLOTS.includes(slot)) return -1;
+    return slot - RETIRED_SOURCE_SLOTS.filter(n => n < slot).length;
+  } catch (_) { return -1; }
+}
+
 function getSelectedSourceIdx() {
-  let raw = null;
-  try { raw = localStorage.getItem('moviezone.playerSourceIdx'); } catch (_) {}
-  const saved = parseInt(raw === null ? '-1' : raw, 10);
+  const saved = savedSourceIdx();
   /*  candidateSourceIdxs (not the raw index list) so a server that declares
    *  itself unusable on this browser is never the opening pick either — otherwise
    *  an in-app-browser viewer would land straight on its "unsupported" panel
@@ -2212,7 +2119,9 @@ function getSelectedSourceIdx() {
 }
  
 function setSelectedSourceIdx(idx) {
-  try { localStorage.setItem('moviezone.playerSourceIdx', String(idx)); } catch (_) {}
+  let slot = Number(idx);
+  for (const retired of RETIRED_SOURCE_SLOTS) if (slot >= retired) slot++;
+  try { localStorage.setItem('moviezone.playerSourceIdx', String(slot)); } catch (_) {}
 }
  
 function buildSourceLabel(srcIdx) {
@@ -2237,8 +2146,7 @@ function playMovie() {
    *  live-action film), so getSelectedSourceIdx() opened another one. That is a
    *  per-title stand-in, not a new choice: keepPick leaves the saved server in
    *  place for the next title it does serve. */
-  let savedRaw = -1;
-  try { savedRaw = parseInt(localStorage.getItem('moviezone.playerSourceIdx') || '-1', 10); } catch (_) {}
+  const savedRaw = savedSourceIdx();
   const savedSource = playerSources[savedRaw];
   let savedStandIn = false;
   if (savedSource && savedRaw !== currentSourceIdx && typeof savedSource.skip === 'function') {
@@ -2329,16 +2237,7 @@ function playerHostOrigins() {
     } catch (e) { /* not a URL we can warm */ }
   };
   playerSources.forEach((source) => {
-    /*  BOTH branches, not just the movie one.
-     *
-     *  This probed only source.url(550, 'en', 'movie', ...), which is correct for
-     *  every entry that serves films and episodes from one host — and silently
-     *  wrong for one that does not. MultiLang HD used to send films to peachify.top
-     *  and episodes to moviesapi.vip, so with the movie-only probe the episode host was
-     *  never in this list: no dns-prefetch, no preconnect, and every series started
-     *  with a cold DNS + TLS handshake on the critical path. Warming both costs two
-     *  builder calls at startup and nothing at runtime, and it is future-proof for
-     *  any other entry that splits by type. */
+    // Movie and episode routes can resolve to different hosts.
     try { add(source.url(550, 'en', 'movie', '1', '1')); } catch (e) { /* needs a modal */ }
     try { add(source.url(1399, 'en', 'tv', '1', '1')); } catch (e) { /* needs a modal */ }
     // A server whose URL is our own redirect names the hosts its frames land on.
@@ -2494,7 +2393,7 @@ const MZ_WARM_TIMEOUT_MS = 8000;
 function warmEmbedUrl(url, sourceName) {
   if (!url) return;
   try { preconnectHost(new URL(url).origin); } catch (e) {}
-  if (isDataSaver() || _mzWarmedDocs.has(url)) return;
+  if (sourceName === 'Nexus 4K' || sourceName === 'Hindi Dub 4K' || isDataSaver() || _mzWarmedDocs.has(url)) return;
   _mzWarmedDocs.add(url);
   try {
     const controller = (typeof AbortController === 'function') ? new AbortController() : null;
@@ -2594,7 +2493,7 @@ function prewarmPlayer(id, type, srcIdxOverride) {
    *  Only the speculative document fetch below is means-tested. Declining before
    *  warmEmbedUrl would have taken that free win away from exactly the devices
    *  this guard exists to protect. */
-  if (!canAffordPrewarmFrame()) return;
+  if (playerSources[idx]?.nexus || playerSources[idx]?.s3 || !canAffordPrewarmFrame()) return;
   if (_mzPrewarm && _mzPrewarm.realUrl === realUrl && _mzPrewarm.iframe && _mzPrewarm.iframe.parentNode) return;
 
   destroyPrewarm();
@@ -2711,6 +2610,26 @@ function startSignalGrace(iframe) {
 const MZ_FRAME_REFERRER = { 'https://embed.vidrift.net': 'origin' };
 function frameReferrerPolicy(src) {
   try { return MZ_FRAME_REFERRER[new URL(src).origin] || 'no-referrer'; } catch (e) { return 'no-referrer'; }
+}
+
+let nexusLimitedUntil = 0;
+async function nexusIsLimited() {
+  if (Date.now() < nexusLimitedUntil) return true;
+  if (typeof AbortController !== 'function') return false;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  try {
+    const response = await fetch('/api/nexus-status', { signal: controller.signal });
+    if (!response.ok) return false;
+    const status = await response.json();
+    if (status.limited !== true || !(status.retryInMs > 0)) return false;
+    nexusLimitedUntil = Date.now() + Math.min(status.retryInMs, 300000);
+    return true;
+  } catch (_) {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
@@ -2839,22 +2758,59 @@ function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
    *  server itself (playMovie, the retry chain, Try All), which fail over. */
   if (!_mzSource.toon) _mzToonUserPick = false;
   else if (opts && opts.userPick) _mzToonUserPick = true;
-  const _mzStayPut = _mzToonUserPick;
+  const directS3Pick = _mzSource.s3 && opts && opts.userPick;
+  const _mzStayPut = _mzToonUserPick || directS3Pick;
   const isCurrentFrame = () => iframe.isConnected && document.getElementById('playerFrame') === iframe;
   let switching = false;
+  const showS3Retry = () => {
+    if (loader) loader.remove();
+    showToast('Hindi Dub 4K could not load. Select it again to retry.');
+  };
   const switchServer = () => {
     if (switching || !isCurrentFrame()) return;
     switching = true;
     clearSignalWatch();
     clearTimeout(window._mzRetryTimer);
+    if (directS3Pick) return showS3Retry();
     autoRetryNextServer(id, srcIdx, lang, quality, type, { keepPick: true, reason: 'unavailable' });
   };
   armSignalWatch(_mzSource, iframe, () => {
     recordPlayerFailure(_mzSource.name);
     switchServer();
   });
-  // Same element par navigate: connection + provider assets already warm.
-  iframe.src = src;
+  if (_mzSource.nexus) {
+    nexusIsLimited().then(limited => {
+      if (!isCurrentFrame() || switching) return;
+      if (!limited) {
+        iframe.src = src;
+        return;
+      }
+      clearTimeout(window._mzRetryTimer);
+      if (opts && opts.reason === 'unavailable') {
+        switchServer();
+        return;
+      }
+      iframe.remove();
+      window._mzActivePlayerName = '';
+      const status = document.querySelector('#playerControls .player-now');
+      if (status) status.textContent = 'Nexus 4K · Temporarily unavailable';
+      loader.style.cssText = 'flex-direction:column;gap:10px;padding:8px;text-align:center;pointer-events:auto';
+      loader.setAttribute('role', 'status');
+      const retryTime = new Date(nexusLimitedUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+      loader.innerHTML = '<strong style="color:var(--gold)">Nexus 4K is temporarily limited</strong>' +
+        '<span style="font-size:.85rem">Check again at ' + escapeHTML(retryTime) + ' or select another server below.</span>' +
+        '<button type="button" class="player-chip player-chip--try">Retry Nexus 4K</button>';
+      loader.querySelector('button').onclick = () => {
+        if (Date.now() < nexusLimitedUntil) {
+          showToast('Check Nexus again in ' + Math.ceil((nexusLimitedUntil - Date.now()) / 1000) + 's.');
+          return;
+        }
+        loadPlayer(id, srcIdx, lang, quality, type, { userPick: true });
+      };
+    });
+  } else {
+    iframe.src = src;
+  }
 
   // -- AUTO-RETRY SYSTEM: If server doesn't load in time, try next dubbed server --
   let hasLoaded = preAlreadyLoaded;
@@ -2868,7 +2824,8 @@ function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
 
   let _mzResumeSent = false;
   iframe.onload = () => {
-    if (!isCurrentFrame()) return;
+    // Ignore the initial about:blank navigation while checking Nexus.
+    if (!isCurrentFrame() || (_mzSource.nexus && !iframe.hasAttribute('src'))) return;
     hasLoaded = true;
     clearTimeout(window._mzRetryTimer);
     if (!_mzSource.signal) recordPlayerLoad(_mzSrcName, Date.now() - _mzStartedAt);
@@ -2944,7 +2901,7 @@ function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
   }, 1500);
  
   // Render Player Controls with "Try All Servers" button
-  const _toastLangName = (LANG_CONFIG[lang] && LANG_CONFIG[lang].name) || lang.toUpperCase();
+  const _toastLangName = _mzSource.s3 ? 'Hindi preferred' : (LANG_CONFIG[lang] && LANG_CONFIG[lang].name) || lang.toUpperCase();
   const _dubbedStatus = isDubServer ? 'Dubbed' : 'Original';
   const _epLabel = type === 'tv' ? ` | S${s} E${e}` : '';
   // Left side of the toolbar: which server is on screen right now.

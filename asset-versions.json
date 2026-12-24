@@ -1,11 +1,11 @@
 {
   "moviezone.min.js": {
-    "version": "18.8",
-    "sha256": "4912d1ccc0074361"
+    "version": "18.18",
+    "sha256": "ca7dab26351cda95"
   },
   "moviezone.min.css": {
-    "version": "9.35",
-    "sha256": "630e8e97f8d9cc4b"
+    "version": "9.36",
+    "sha256": "916ae5e85d9b9598"
   },
   "tv-mode.min.js": {
     "version": "2.0",

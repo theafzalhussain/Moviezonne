@@ -12548,10 +12548,11 @@ html:not([data-mz-tv=true]) #hero { margin-top: 0; }
 #heroControls[hidden] { display: none; }
 #heroControls {
   bottom: 5%;
-  left: 5.5%;
+  width: max-content;
+  max-width: 90%;
+  justify-content: center;
   flex-direction: row;
   gap: 1.3rem;
-  transform: none;
 }
 .hero-count {
   display: flex;
@@ -12588,7 +12589,7 @@ html:not([data-mz-tv=true]) #hero { margin-top: 0; }
   #hero .slide-actions button { padding-inline: .8rem; }
 }
 @media(max-width:1024px) {
-  #heroControls { left: 5%; bottom: 4%; }
+  #heroControls { bottom: 4%; }
   #hero .slide-content { bottom: 16%; }
 }
 @media(max-width:768px) {
@@ -12612,9 +12613,10 @@ html:not([data-mz-tv=true]) #hero { margin-top: 0; }
   #hero .slide-actions { gap: 9px; }
   #hero .slide-actions button { min-height: 46px; padding-inline: .25rem; }
   #hero .hero-save { width: 46px; }
-  #heroControls { width: 90%; bottom: 27px; gap: .6rem; }
-  #heroControls .hero-count { display: none; }
-  #carouselDots { width: 100%; gap: 6px; }
+  #heroControls { width: min(90%, 360px); bottom: 18px; gap: 12px; }
+  #heroControls .hero-count { flex: none; gap: 4px; font-size: 12px; }
+  #heroControls .hero-count b { font-size: 15px; }
+  #carouselDots { flex: 1; min-width: 0; gap: 6px; }
   #carouselDots .dot, #carouselDots .dot.active { width: auto; height: 3px; flex: 1; }
   #carouselDots .dot::before { inset: -13px -3px; }
 }
@@ -12639,8 +12641,8 @@ html:not([data-mz-tv=true]) #hero { margin-top: 0; }
   html:not([data-mz-tv=true]) #hero { height: 100svh; min-height: 298px; }
   #hero .slide-title { font-size: clamp(1.45rem,8svh,2.4rem); margin-bottom: .45rem; }
   #hero .slide-content { bottom: 47px; }
-  #heroControls { justify-content: space-between; }
-  #carouselDots { position: static; width: auto; flex: 1; max-width: 245px; }
+  #heroControls { width: min(90%, 310px); }
+  #carouselDots { position: static; width: auto; flex: 1; }
   #carouselDots .dot { flex: 1; }
   #hero .slide-meta { margin-bottom: .6rem; }
   #heroControls { bottom: 18px; }

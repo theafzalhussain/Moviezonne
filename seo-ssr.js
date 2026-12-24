@@ -2687,14 +2687,11 @@ const WATCH_SOURCES = [
     }
   },
   {
-    /*  Replaces VidSrc HD (removed from the app). OllyEmbed's dedicated Dual
-     *  Audio / Hindi server; the app routes anime to VidNest's Hindi route, which
-     *  needs an AniList id this script-free page cannot look up, so only the
-     *  film/series form is mirrored here. */
-    name: 'Hindi Dub HD',
+    // Match the app's padded S6 position. Plain 6 is the cached ID of S5.
+    name: 'MultiLang HD',
     build: (id, type, s, e) => (type === 'tv'
-      ? 'https://ollyembed.pages.dev/tv/' + id + '/' + s + '/' + e + '?server=Hindi'
-      : 'https://ollyembed.pages.dev/movie/' + id + '?server=Hindi')
+      ? 'https://ollyembed.pages.dev/tv/' + id + '/' + s + '/' + e + '?server=06'
+      : 'https://ollyembed.pages.dev/movie/' + id + '?server=06')
   },
   {
     /*  Best for older / long-running anime and cartoons in the app. The alfa and
@@ -2705,12 +2702,6 @@ const WATCH_SOURCES = [
       : 'https://vidnest.fun/movie/' + id + '?server=gama')
   },
   {
-    name: 'Turbo Stream',
-    build: (id, type, s, e) => (type === 'tv'
-      ? 'https://player.vidlove.cc/embed/tv/' + id + '/' + s + '/' + e
-      : 'https://player.vidlove.cc/embed/movie/' + id)
-  },
-  {
     name: 'VidFast 4K', defaultMovie: true,
     build: (id, type, s, e) => {
       const opts = 'autoPlay=true&theme=FFC107&title=true&poster=true&autoNext=true&nextButton=true';
@@ -2718,6 +2709,12 @@ const WATCH_SOURCES = [
         ? 'https://vidfast.vc/tv/' + id + '/' + s + '/' + e + '?' + opts
         : 'https://vidfast.vc/movie/' + id + '?' + opts;
     }
+  },
+  {
+    name: 'Hindi Dub 4K',
+    build: (id, type, s, e) => 'https://vidstuck.cc/embed/' +
+      (type === 'tv' ? 'tv/' + id + '/' + s + '/' + e : 'movie/' + id) +
+      '?server=centaurus&dubLang=hi'
   }
 ];
 
@@ -2737,7 +2734,10 @@ function renderWatchPage(item, kind, opts) {
   // Keep existing ?s= links stable. Use a different movie default while
   // VidRift's movie sources return gateway errors after the frame loads.
   const initial = isTv ? 0 : WATCH_SOURCES.findIndex(s => s.defaultMovie);
-  const sourceIdx = watchInt(opts && opts.source, 0, WATCH_SOURCES.length - 1, Math.max(0, initial));
+  // Preserve public ?s=4 links to VidFast after retiring Turbo's slot 3.
+  const slot = watchInt(opts && opts.source, 0, WATCH_SOURCES.length, -1);
+  const sourceIdx = slot < 0 || slot === 3 ? Math.max(0, initial) : slot > 3 ? slot - 1 : slot;
+  const publicSlot = i => i >= 3 ? i + 1 : i;
 
   const detail = detailPath(kind, item);
   const watchBase = detail + '/watch';
@@ -2749,14 +2749,18 @@ function renderWatchPage(item, kind, opts) {
 
   // Server links carry the current episode so switching host keeps your place.
   const keep = isTv ? '&season=' + season + '&episode=' + episode : '';
-  const servers = WATCH_SOURCES.map((s, i) => '<li>' + (i === sourceIdx
+  // Keep the short watch-page list in the same visual order without renumbering links.
+  const order = ['OmniPlay 4K', 'MultiLang HD', 'Hindi Dub 4K', 'VidFast 4K', 'AnimePahe HD'];
+  const servers = WATCH_SOURCES.map((s, i) => ({ s, i }))
+    .sort((a, b) => order.indexOf(a.s.name) - order.indexOf(b.s.name))
+    .map(({ s, i }) => '<li>' + (i === sourceIdx
     ? '<span aria-current="true">' + esc(s.name) + '</span>'
-    : '<a rel="nofollow" href="' + esc(watchBase + '?s=' + i + keep) + '">' + esc(s.name) + '</a>')
+    : '<a rel="nofollow" href="' + esc(watchBase + '?s=' + publicSlot(i) + keep) + '">' + esc(s.name) + '</a>')
     + '</li>').join('');
 
   const episodePicker = isTv ? `
     <form class="ep-form" method="get" action="${esc(watchBase)}">
-      <input type="hidden" name="s" value="${sourceIdx}">
+      <input type="hidden" name="s" value="${publicSlot(sourceIdx)}">
       <label for="season">Season</label>
       <input id="season" name="season" type="number" min="1" max="200" value="${season}">
       <label for="episode">Episode</label>

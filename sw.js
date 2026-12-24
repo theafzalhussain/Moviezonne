@@ -282,7 +282,15 @@
 // v190: keep one brand mark across cached and current navigation.
 // v191: scrollable featured posters.
 // v192: official Hindi movie trailers and watch page hover contrast.
-const CACHE_NAME = 'moviezone-v192';
+// v194: refresh Phantom's host and retire MultiLang HD.
+// v195: handle Nexus quota errors and retire Turbo Stream.
+// v196: add the direct Hindi Dub S3 player.
+// v197: start Hindi Dub HD on OllyEmbed S6.
+// v198: select S6 even after Olly caches its server IDs.
+// v199: update playback server names.
+// v200: MultiLang HD label and Hindi Dub 4K badge.
+// v201: reorder playback server buttons.
+const CACHE_NAME = 'moviezone-v203';
 const RUNTIME_CACHE = 'moviezone-runtime-v180';
 const RUNTIME_CACHE_MAX_ENTRIES = 128;
 
@@ -457,10 +465,10 @@ const STATIC_ASSETS = [
    *  instead of the shell. '/' is the same document, answered 200 directly. */
   '/',
   '/tv-mode.min.css?v=1.6',
-  '/moviezone.min.css?v=9.35',
+  '/moviezone.min.css?v=9.36',
   '/tv-mode.min.js?v=2.0',
   '/search-engine.min.js?v=2.1',
-  '/moviezone.min.js?v=18.8',
+  '/moviezone.min.js?v=18.18',
   '/tv-perf.min.js?v=1',
   '/manifest.json',
   '/icon-192.png?v=3',
