@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="origin">
+<meta name="theme-color" content="#090911">
+<title>Watch Party · MovieZone</title>
+<link rel="icon" href="/moviezone-logo.webp?v=3">
+<link rel="stylesheet" href="/party.css?v=3">
+<script defer src="/socket.io.min.js?v=4.8.4"></script>
+<script defer src="/party-sync.js?v=2"></script>
+<script defer src="/party.js?v=3"></script>
+</head>
+<body>
+<header>
+  <a class="brand" href="/"><img src="/moviezone-logo.webp?v=3" width="36" height="32" alt="">MovieZone</a>
+  <span id="connection" role="status">Watch Party</span>
+</header>
+<main>
+  <section id="lobby">
+    <div class="cinema" aria-hidden="true">
+      <svg viewBox="0 0 80 64" width="78" height="64"><rect x="5" y="4" width="70" height="43" rx="8"/><path d="M35 16v18l14-9z" fill="currentColor"/><path d="M9 58q0-13 9-13t9 13m4 0q0-13 9-13t9 13m4 0q0-13 9-13t9 13" fill="#17131a" stroke-linecap="round"/></svg>
+    </div>
+    <p class="eyebrow">MovieZone · Watch Party</p>
+    <h1 id="headline">Join a watch party</h1>
+    <p id="intro">Enter a room code or paste an invitation from a friend.</p>
+    <form id="setup">
+      <label>Your display name<input id="name" maxlength="22" placeholder="Choose a nickname" autocomplete="nickname"></label>
+      <label id="joinFields">Room code or invite link<input id="code" placeholder="ABCDE-FGHJK" autocomplete="off" maxlength="512" spellcheck="false" autocapitalize="characters"></label>
+      <div id="createFields" hidden>
+        <div class="fields">
+          <label>Room name<input id="roomName" maxlength="36" placeholder="Movie night"></label>
+          <label>Seats<select id="capacity"><option>2</option><option>4</option><option>6</option><option>8</option><option selected>12</option></select></label>
+        </div>
+        <fieldset><legend>Room theme</legend>
+          <label><input type="radio" name="theme" value="gold" checked><i></i>Gold</label>
+          <label><input type="radio" name="theme" value="violet"><i></i>Violet</label>
+          <label><input type="radio" name="theme" value="mint"><i></i>Mint</label>
+        </fieldset>
+      </div>
+      <p id="error" role="alert" hidden></p>
+      <button class="gold" id="start" type="submit">Join room</button>
+    </form>
+    <button id="switch" type="button" hidden>Join with a code instead</button>
+    <a id="home" href="/">Browse MovieZone</a>
+  </section>
+  <section id="room" hidden>
+    <div class="row headline">
+      <div class="heading">
+        <p class="eyebrow" id="role"></p>
+        <h1 id="title"></h1>
+      </div>
+      <div class="actions">
+        <button id="copyCode" title="Copy room code"><small>Room code</small><b id="roomCode"></b></button>
+        <button id="invite"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M9 15l6-6m-5-3 2-2a5.66 5.66 0 0 1 8 8l-2 2m-4 4-2 2a5.66 5.66 0 0 1-8-8l2-2"/></svg>Copy link</button>
+        <button id="share" class="gold"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="5" r="3"/><circle cx="18" cy="19" r="3"/><path d="M9 11l6-4m-6 6 6 4"/></svg>Share</button>
+      </div>
+    </div>
+    <div class="sharebox" hidden id="sharebox">
+      <input id="link" aria-label="Private invitation" readonly>
+      <a id="whatsapp" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+      <a id="mail">Email</a>
+    </div>
+    <p id="notice" role="status" hidden></p>
+    <div class="layout">
+      <div class="viewing">
+        <div id="screen"></div>
+        <div class="bar">
+          <div class="info"><strong id="people"></strong><span id="status" role="status"></span></div>
+          <button id="resync" hidden>Sync now</button>
+          <button id="ready" aria-pressed="false">I'm ready</button>
+          <button id="leave">Leave</button>
+        </div>
+        <section class="sources" aria-labelledby="sourceTitle">
+          <div class="sourceHead">
+            <h2 id="sourceTitle">Playback servers</h2>
+            <button id="follow" hidden>Use host server</button>
+          </div>
+          <div id="sources" role="group" aria-label="Playback servers"></div>
+          <p id="sourceNote" aria-live="polite"></p>
+        </section>
+      </div>
+      <aside>
+        <div class="room-heading"><strong id="roomTitle"></strong><span id="privacy"></span></div>
+        <div id="members" aria-label="People in room"></div>
+        <details id="admin" hidden>
+          <summary>Host settings</summary>
+          <label><input id="locked" type="checkbox"> Lock room to new guests</label>
+          <label><input id="allowChat" type="checkbox"> Enable room chat</label>
+          <label>Theme<select id="style"><option value="gold">Gold</option><option value="violet">Violet</option><option value="mint">Mint</option></select></label>
+        </details>
+        <div class="chatTitle">Room chat <span id="readyCount"></span></div>
+        <div id="messages" role="log" aria-label="Room chat" aria-live="polite"></div>
+        <div id="reactions" aria-label="Quick reactions"></div>
+        <form id="compose">
+          <input id="message" placeholder="Say something…" maxlength="180" aria-label="Message" autocomplete="off" required>
+          <button class="gold" aria-label="Send message"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M4 4l17 8-17 8 3-8zM7 12h13"/></svg></button>
+        </form>
+      </aside>
+    </div>
+    <details>
+      <summary>Playback options</summary>
+      <p>OmniPlay syncs play, pause and seeking. Manual servers use separate playback controls on each device. If playback is blocked, press play inside the player. Both viewers need access to the same title.</p>
+      <p>You can also choose the same video on each device. Files stay on your device.</p>
+      <div class="row">
+        <button id="file">Choose local video</button>
+        <input id="picker" type="file" accept="video/*" hidden>
+        <button id="embed" hidden>Return to room player</button>
+      </div>
+    </details>
+  </section>
+</main>
+</body>
+</html>

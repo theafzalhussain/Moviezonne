@@ -258,7 +258,7 @@ function fakeKv() {
         if (options.tmdbFails) return new Response('upstream down', { status: 503 });
         if (options.tmdbHangs) { await new Promise((r) => setTimeout(r, 3000)); }
         return new Response(
-          JSON.stringify({ results: [{ id: 1, title: 'Live Pick', backdrop_path: LIVE_BACKDROP, poster_path: LIVE_POSTER }] }),
+          JSON.stringify({ results: [{ id: 2, title: 'Future', release_date: '2999-12-31', backdrop_path: '/future.jpg' }, { id: 1, title: 'Live Pick', release_date: '2020-01-01', backdrop_path: LIVE_BACKDROP, poster_path: LIVE_POSTER }] }),
           { status: 200, headers: { 'content-type': 'application/json' } }
         );
       }
@@ -481,7 +481,7 @@ function fakeKv() {
       if (href.indexOf('api.themoviedb.org') !== -1) {
         tmdbCalls++;
         return new Response(
-          JSON.stringify({ results: [{ id: 1, title: 'Live Pick', backdrop_path: LIVE_BACKDROP, poster_path: LIVE_POSTER }] }),
+          JSON.stringify({ results: [{ id: 2, title: 'Future', release_date: '2999-12-31', backdrop_path: '/future.jpg' }, { id: 1, title: 'Live Pick', release_date: '2020-01-01', backdrop_path: LIVE_BACKDROP, poster_path: LIVE_POSTER }] }),
           { status: 200, headers: { 'content-type': 'application/json' } }
         );
       }

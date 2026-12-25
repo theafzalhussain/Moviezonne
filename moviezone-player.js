@@ -127,11 +127,11 @@ async function openModal(id, type = 'movie', activationEvent) {
   try {
     /*  tmdb() is only async after its cache lookups: it does a synchronous
      *  localStorage.getItem plus a JSON.parse of a 20-50 KB payload before it
-     *  ever awaits, and for this endpoint (append_to_response=videos,credits)
+     *  ever awaits, and for this detail endpoint
      *  that is ~70ms. It is already off the interaction because the
      *  mzYieldToPaint() above committed the frame first — worth knowing before
      *  anything is moved back above that boundary. */
-    const details = await tmdb('/'+type+'/'+id, detailParams('videos,credits'));
+    let details = await tmdb('/'+type+'/'+id, detailParams(type));
     if (generation !== modalGeneration) return;
 
     /*  TMDB has no record for this id — confirmed 404, already logged silently by
@@ -156,6 +156,7 @@ async function openModal(id, type = 'movie', activationEvent) {
       showToast('Details are temporarily unavailable. Please try again.');
       return;
     }
+    if (type==='movie') details = window.mzDates.details(details);
     details.media_type = type;
     currentModalMovie = details;
     pendingWatchlistCard = null;
@@ -629,7 +630,7 @@ async function openModal(id, type = 'movie', activationEvent) {
             let cw = [], done = [];
             try { cw = JSON.parse(localStorage.getItem('mz_continue_watching')) || []; } catch (e) {}
             try { done = JSON.parse(localStorage.getItem('mz_watched_done')) || []; } catch (e) {}
-            const today = new Date();
+            const today = upcomingToday();
             const fallback = details.backdrop_path ? 'https://image.tmdb.org/t/p/w300' + details.backdrop_path : '';
             rail.innerHTML = episodes.map((ep) => {
               const n = ep.episode_number;
@@ -638,7 +639,7 @@ async function openModal(id, type = 'movie', activationEvent) {
               const watched = done.indexOf(key) !== -1;
               const pct = watched ? 100 : (row && row.progress > 0 ? Math.min(100, row.progress) : 0);
               const aired = ep.air_date ? new Date(ep.air_date + 'T00:00:00') : null;
-              const soon = !!(aired && !isNaN(aired) && aired > today);
+              const soon = releaseDays(ep.air_date,today)>0;
               const mins = ep.runtime || 0;
               const time = mins ? (mins >= 60 ? Math.floor(mins / 60) + 'h' + (mins % 60 ? ' ' + (mins % 60) + 'm' : '') : mins + 'm') : '';
               const title = ep.name || ('Episode ' + n);
@@ -1010,14 +1011,12 @@ async function loadRelatedMovies(id, type) {
       }
     });
  
-    const realToday = new Date().toISOString().split('T')[0];
+    const realToday = upcomingToday();
     
     // Filter and score each movie
-    const scoredMovies = combinedResults.filter(m => {
+    const scoredMovies = (await window.mzDates.sync(combinedResults)).filter(m => {
       if (!m.poster_path) return false;
-      const rDate = m.release_date || m.first_air_date;
-      if (rDate && rDate > realToday) return false;
-      return true;
+      return releasedTitle(m,realToday);
     }).map(m => {
       let score = 0;
 

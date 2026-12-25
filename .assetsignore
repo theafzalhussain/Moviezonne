@@ -137,3 +137,7 @@ mz-pwa.js
 collections-hub.js
 .gitattributes
 debug.log
+party-node.js
+party-room.js
+WATCH-PARTY.md
+party-engine.js

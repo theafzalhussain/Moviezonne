@@ -2,7 +2,12 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "moviezonne",
   "main": "worker.js",
+  "durable_objects": {
+    "bindings": [{ "name": "WATCH_PARTY", "class_name": "WatchParty" }]
+  },
+  "migrations": [{ "tag": "party-v1", "new_sqlite_classes": ["WatchParty"] }],
   "compatibility_date": "2026-08-17",
+  "compatibility_flags": ["nodejs_compat"],
 
   /*  head_sampling_rate, not "sampling" — that is the key the runtime reads, and
    *  an unknown field here is silently ignored, so a typo looks like it worked.

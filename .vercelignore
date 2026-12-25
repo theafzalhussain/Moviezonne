@@ -31,3 +31,7 @@ perf-baseline.json
 *.tmp.*
 tmp-*
 debug.log
+party-node.js
+party-room.js
+WATCH-PARTY.md
+party-engine.js

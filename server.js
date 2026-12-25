@@ -680,7 +680,7 @@ async function processDueNotifications() {
   const database = await getDatabase();
   if (!database) return { checked: 0, sent: 0, failed: 0 };
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date(Date.now() + 19800000).toISOString().slice(0, 10); // IST release day
   const dueMovies = await database.collection('notify_movies')
     .find({ active: true, notifiedAt: null, releaseDate: { $lte: today } })
     .limit(500)
@@ -1430,6 +1430,7 @@ if (require.main === module) {
     setTimeout(() => processDueNotifications().catch(err => console.error('Initial notification check failed:', err)), 5000);
   });
 
+  const stopParty = require('./party-node').attachParty(server);
   // Re-measure periodically so we hop back to the primary host once the ISP/network recovers.
   const hostProbeTimer = setInterval(() => {
     probeTmdbHosts({ samples: 2, quiet: true }).catch(() => {});
@@ -1442,6 +1443,7 @@ if (require.main === module) {
   // Graceful Shutdown: PM2 Zero-Downtime Reload ke liye
   process.on('SIGINT', () => {
     console.log(`🛑 PM2 stopping worker PID: ${process.pid}. Closing connections gracefully...`);
+    stopParty();
     clearInterval(notificationTimer);
     clearInterval(hostProbeTimer);
     server.close(() => {

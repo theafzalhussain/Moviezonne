@@ -689,7 +689,7 @@ function _mzPoolKey(cat) {
 function _mzReadPool(cat) {
   const pool = _mzFeedPools.get(_mzPoolKey(cat));
   if (!pool || !pool.movies.length) return null;
-  if (Date.now() - pool.at >= MZ_POOL_FRESH_MS) return null;
+  if (Date.now() - pool.at >= MZ_POOL_FRESH_MS || upcomingToday(pool.at)!==upcomingToday()) return null;
   return pool;
 }
 
@@ -1900,6 +1900,9 @@ async function _mzFetchWithRetry(urlStr, outerSignal, meta) {
  */
 function _mzTmdbUrl(endpoint, params) {
   params = params || {};
+  if (endpoint==='/discover/movie' || endpoint==='/search/movie' || /^\/movie\/(popular|now_playing|top_rated)$/.test(endpoint)) {
+    params = {...params,region:'IN'};
+  }
   let qs = '';
   if (Object.keys(params).length) {
     qs = '?' + Object.entries(params).map(([k,v]) => encodeURIComponent(k)+'='+encodeURIComponent(v)).join('&');
@@ -2062,7 +2065,8 @@ function _mzTmdbProbe(urlStr) {
  *        exactly what Promise.allSettled(plan.map(tmdb)) returns
  */
 async function tmdbBatch(plan) {
-  const run = () => Promise.allSettled(plan.map(([endpoint, params]) => tmdb(endpoint, params)));
+  const run = () => Promise.allSettled(plan.map(([endpoint, params]) => tmdb(endpoint, params)))
+    .then(rows => window.mzDates?.regional(plan,rows) || rows);
 
   if (isLocalhost) return run(); // dev server has no batch endpoint
 
@@ -2667,7 +2671,9 @@ function titleQualityState(title, nowMs) {
 
   const releaseMs = new Date(dateStr).getTime();
   if (!isFinite(releaseMs)) return state;
-  state.daysOld = (now - releaseMs) / DAY_MS;
+  // Count India calendar days, not hours elapsed since UTC midnight.
+  if (new Date(releaseMs).toISOString().slice(0,10)!==dateStr) return state;
+  state.daysOld = Math.floor((now + 19800000) / DAY_MS) - releaseMs / DAY_MS;
 
   // Which stage is the print at now? (Future-dated titles are filtered out of
   // every feed, but if one slips through it keeps the neutral default.)
@@ -4119,19 +4125,8 @@ function latestAnimeWindowQuery(page) {
 /*  ══════════════════════════════════════════════════════════════════════
  *  UPCOMING RELEASE SOURCES  (one per industry)
  *  ══════════════════════════════════════════════════════════════════════
- *  The Upcoming section used to ask TMDB two questions: English releases and
- *  Hindi releases. In practice it rendered as a Hollywood-only section, for the
- *  same reason the ALL feed's latest group did (see latestIndianWindowQuery):
- *  `sort_by=popularity.desc` on a shared pool is always won by Hollywood, and
- *  the two Hindi requests carried `region: IN`, which drops any Indian title
- *  whose IN release date TMDB does not carry yet — i.e. exactly the not-yet-
- *  released titles this section exists for.
- *
- *  So each industry now gets asked its own question, the same shape the home
- *  feed uses: Hollywood, all Indian industries together (one request covers
- *  Bollywood, Tollywood, Tamil, Malayalam, Kannada, Bengali…), then Bollywood,
- *  Tollywood and Tamil individually so a big release week in one cannot push
- *  the others off their shared first page, plus anime and Korean.
+ *  Filter by the Indian release window, including titles that premiered
+ *  elsewhere earlier.
  *
  *  Hollywood and the shared Indian window take two TMDB pages each because they
  *  are by far the deepest catalogues; the dedicated per-language sources take
@@ -4142,10 +4137,9 @@ function latestAnimeWindowQuery(page) {
  */
 const UPCOMING_WINDOW_MONTHS = 3;
 
-// TMDB supplies calendar dates, not instants. Compare date-only values in
-// whole days so local offsets and daylight saving never change the count.
-function upcomingToday(now = new Date()) {
-  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())).toISOString().slice(0,10);
+// IST determines the release day on all devices.
+function upcomingToday(now = Date.now()) {
+  return new Date(+now + 19800000).toISOString().slice(0,10);
 }
 
 function releaseDays(iso, today = upcomingToday()) {
@@ -4153,6 +4147,11 @@ function releaseDays(iso, today = upcomingToday()) {
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0,10) !== iso) return null;
   return (ms - Date.parse(today)) / 86400000;
+}
+
+function releasedTitle(m, day) {
+  const iso = m.release_date || m.first_air_date;
+  return iso <= day && releaseDays(iso,day)!==null;
 }
 
 function upcomingWindowDates() {
@@ -4169,8 +4168,8 @@ function upcomingQuery(page, extra) {
     page: String(page),
     sort_by: 'popularity.desc',
     include_adult: 'false',
-    'primary_release_date.gte': w.gte,
-    'primary_release_date.lte': w.lte
+    'release_date.gte': w.gte,
+    'release_date.lte': w.lte
   }, extra || {});
 }
 
@@ -5294,19 +5293,14 @@ async function loadCarousel(opts) {
     if (keep !== existing) movieMap.set(m.id, keep);
   });
 
-  const realToday = new Date(Date.now() + (5.5 * 60 * 60 * 1000)).toISOString().split('T')[0]; // IST date
+  const realToday = upcomingToday(); // IST date
   
   // Two pools: 
   // 1. candidates = movies with BOTH backdrop + poster (for premium carousel display)
   // 2. allReleased = movies with at least poster (for forced representation fallback)
-  const allReleased = Array.from(movieMap.values()).filter(m => {
-    if (!m.poster_path) return false;
-    const rDate = m.release_date || m.first_air_date;
-    if (!rDate) return (m.vote_count > 50); // No date = only allow if clearly already released
-    if (rDate > realToday) return false;
-    return true;
-  });
-  
+  const allReleased = (await window.mzDates.sync(Array.from(movieMap.values())))
+    .filter(m => m.poster_path && releasedTitle(m,realToday));
+
   let candidates = allReleased.filter(m => m.backdrop_path);
 
   /*  ONE timestamp for the whole pass. Calling Date.now() per title would let the
@@ -5385,12 +5379,14 @@ async function loadCarousel(opts) {
     /*  first_air_date matters here: a series carries no release_date, so every
      *  web series and anime series was being dated from the '2020-01-01' default
      *  and could never earn the JUST RELEASED ribbon however new it was. */
-    const daysSince = (Date.now() - new Date(m.release_date || m.first_air_date || '2020-01-01')) / (1000 * 60 * 60 * 24);
+    const daysSince = -releaseDays(m.release_date || m.first_air_date,realToday);
     const lang = m.original_language || 'en';
     const category = m._carouselCategory || carouselCategoryOf(m);
     
     // Priority: Freshness > Category-specific > Generic
-    if (daysSince <= 7) {
+    if (daysSince === 0) {
+      m._badge = 'OUT TODAY';
+    } else if (daysSince < 7) {
       m._badge = '🔥 JUST RELEASED';
     } else if (daysSince <= 30 && m._source === 'now_playing') {
       m._badge = '🎬 NOW IN THEATERS';
@@ -5493,9 +5489,6 @@ async function loadCarousel(opts) {
   deck = pinPreloadedHero(deck, candidates, isRefresh
     ? (heroPinTop && heroPinTop.backdrop_path) || ''
     : heroBackdropMetaPath());
-  console.log('[MovieZone] carousel' + (isRefresh ? ' (refresh)' : '') + ':', deck.map((m, n) =>
-    `${n + 1}. ${m.title || m.name} [${m._carouselCategory || carouselCategoryOf(m)}] `
-    + `${(m.vote_average || 0).toFixed(1)}/${m.vote_count || 0}v pop${Math.round(m.popularity || 0)}`).join('  |  '));
   applyCarouselDeck(deck, isRefresh);
 }
 
@@ -5558,7 +5551,7 @@ let _mzCarouselWatching = false;
  *  doing. Order is part of it on purpose: the same ten titles in a new ranking is
  *  a new hero, because slide 0 changed. */
 function carouselDeckSignature(list) {
-  return (list || []).map(m => (m && m.id) || 0).join(',');
+  return (list || []).map(m => m && [m.id,m.media_type,m._badge,m.release_date,m.first_air_date].join(':')).join(',');
 }
 
 /** Records a freshly selected deck as the current answer: paints it on the first
@@ -5568,6 +5561,7 @@ function applyCarouselDeck(deck, isRefresh) {
    *  unchanged answer still marked stale, and the watcher would re-ask TMDB every
    *  five minutes for as long as the ranking held steady — i.e. the quiet case
    *  would be the expensive one. */
+  const newDay = _mzCarouselBuiltDay!==istDateStr(0);
   _mzCarouselBuiltAt = Date.now();
   _mzCarouselBuiltDay = istDateStr(0);
   _mzCarouselRetryAfter = 0;
@@ -5590,7 +5584,7 @@ function applyCarouselDeck(deck, isRefresh) {
 
   if (carouselDeckSignature(deck) === carouselDeckSignature(carouselMovies)) return;
   _mzCarouselPendingDeck = deck;
-  maybeSwapCarouselDeck();
+  maybeSwapCarouselDeck(newDay);
 }
 
 /** Swaps a queued deck in, but only when that cannot pull a slide out from under
@@ -5726,9 +5720,7 @@ function _mzTop10EffectiveWindow(requested) {
 function _mzTop10Usable(m, todayIST) {
   if (!m || !m.poster_path) return false;
   if (!(m.title || m.name)) return false;
-  const rDate = m.release_date || m.first_air_date;
-  if (!rDate) return (m.vote_count || 0) > 50;   // no date: only if clearly out
-  return rDate <= todayIST;
+  return releasedTitle(m,todayIST);
 }
 
 /*  ══════════════════════════════════════════════════════════════════════
@@ -5887,7 +5879,7 @@ async function loadTop10(mode) {
   _mzTop10Window = win;
 
   // IST date, matching loadCarousel's release cutoff.
-  const todayIST = new Date(Date.now() + (5.5 * 60 * 60 * 1000)).toISOString().split('T')[0];
+  const todayIST = upcomingToday();
 
   /*  The day rolled over while this page stayed open — every cached list is
    *  yesterday's, so drop them instead of serving a stale "Today". */
@@ -5924,9 +5916,11 @@ async function loadTop10(mode) {
      *  de-duplicate — page boundaries can repeat a title. */
     const pool = [];
     const seen = new Set();
+    await window.mzDates.sync(pages.flatMap(p=>p.value?.results || []));
     pages.forEach(res => {
       if (res.status !== 'fulfilled' || !res.value || !res.value.results) return;
       res.value.results.forEach(m => {
+        m = window.mzDates.record(m);
         if (!_mzTop10Usable(m, todayIST) || seen.has(m.id)) return;
         seen.add(m.id);
         m._trendIndex = pool.length;      // 0 = most trending
@@ -8445,7 +8439,7 @@ function _mzCatPlan(cat, pageNum) {
     /*  In this app "quality" is decided by release date: a title 240+ days old
      *  with a real rating cannot still be a CAM/TS print. Eight languages so the
      *  round-robin below has something to mix. */
-    const uhdCutoff = new Date(Date.now() - 240 * 24 * 60 * 60 * 1000).toISOString().split('T')[0];
+    const uhdCutoff = istDateStr(240);
     const B = { sort_by: POP, 'primary_release_date.lte': uhdCutoff, 'vote_average.gte': '7', language: L };
     return [
       ['/discover/movie', Object.assign({}, B, { with_original_language: 'en', 'vote_count.gte': '300', page: p1 })],
@@ -9714,6 +9708,7 @@ async function loadMovies(cat, isLoadMore = false) {
     if (cat === mzFeedPagerCategory && loadPoolKey === _mzPoolKey(cat)
         && loadGeneration === _mzFeedLoadGeneration) {
       movies = await collectFeedMovies(cat, vals, requestedMoviePage, requestedModes);
+      if (typeof window!=='undefined' && window.mzDates) movies = await window.mzDates.sync(movies);
     }
   } catch(e) { console.warn(e); }
 
@@ -9738,22 +9733,9 @@ async function loadMovies(cat, isLoadMore = false) {
     return;
   }
  
-  const realToday = new Date(Date.now() + (5.5 * 60 * 60 * 1000)).toISOString().split('T')[0]; // IST date for accurate filtering
-  // LATEST MOVIES ONLY & BLOCK UPCOMING GLOBALLY
-  movies = movies.filter(m => {
-    if (!m.poster_path) return false;
-    // Editorial removal list — applied here so it covers every category, every
-    // endpoint and the infinite-scroll pages too.
-    if (isFeedBlocked(m)) return false;
-    const rDate = m.release_date || m.first_air_date;
-    // Agar release date hi nahi hai, toh bhi sirf popular + high votes wali movies pass karein (already released)
-    // Anime/Cartoon exception: naye/niche titles ke votes kam hote hain, unhe drop nahi karna
-    if (!rDate) return (m.vote_count > 50 || cat === 'anime' || cat === 'kids');
-    // Agar date future ki hai, toh isko normal list se strict block kar do
-    if (rDate > realToday) return false;
-    if (isPreMillenniumMovie(m, cat)) return false;
-    return true;
-  });
+  const realToday = upcomingToday(); // IST date for accurate filtering
+  movies = movies.filter(m =>
+    m.poster_path && !isFeedBlocked(m) && releasedTitle(m, realToday) && !isPreMillenniumMovie(m,cat));
 
   /*  ── UNIVERSAL RANKING FOR EVERY REMAINING TAB ────────────────────────────
    *  K-Drama, Trending, 4K and each genre used to render TMDB's raw popularity
@@ -10095,7 +10077,7 @@ function _mzCardPrefetch(card) {
   const id = card.dataset.id;
   const type = card.dataset.type;
   if (!id || !type) return;
-  try { tmdb('/' + type + '/' + id, detailParams('videos,credits')); } catch (err) {}
+  try { tmdb('/' + type + '/' + id, detailParams(type)); } catch (err) {}
   try { preconnectPlayerHosts(3); } catch (err) {}
 }
 
@@ -10123,12 +10105,18 @@ function _mzCardPrefetch(card) {
  *  ══════════════════════════════════════════════════════════════════════ */
 const VIDEO_LANGS = 'en,hi,ta,te,ml,kn,mr,bn,pa,ja,ko,null';
 
-function detailParams(append) {
+function detailParams(type) {
   return {
     language: 'en-US',
-    append_to_response: append || 'videos,credits',
+    append_to_response: type==='movie' ? 'videos,credits,release_dates' : 'videos,credits',
     include_video_language: VIDEO_LANGS
   };
+}
+
+function activateGridCard(card,event) {
+  const day = card.dataset.release;
+  const open = day && day<=upcomingToday() ? openModal : openUpcomingDetail;
+  open(Number(card.dataset.id),card.dataset.type,event);
 }
 
 function ensureGridDelegation(grid) {
@@ -10138,7 +10126,7 @@ function ensureGridDelegation(grid) {
   grid.addEventListener('click', (event) => {
     const card = event.target.closest('.movie-card[data-id]');
     if (!card || !grid.contains(card)) return;
-    openModal(parseInt(card.dataset.id, 10), card.dataset.type, event);
+    activateGridCard(card,event);
   });
 
   // mouseenter does not bubble, so delegation uses mouseover; the
@@ -10151,7 +10139,7 @@ function ensureGridDelegation(grid) {
       const card = event.target;
       if (!card.matches('.movie-card[data-id]')) return;
       event.preventDefault();
-      openModal(parseInt(card.dataset.id, 10), card.dataset.type, event);
+      activateGridCard(card,event);
     });
     const opts = { passive: true };
     const arm = (event) => {
@@ -10210,14 +10198,19 @@ function renderMovies(movies, append = false) {
   // pass is as accurate as one per card and skips Date.now() per card.
   const mzNow = Date.now();
 
+  const gridDay = upcomingToday(mzNow);
   // Only reveal-up cards use the scroll observer. The main grid is always visible.
   // On light layouts the hover layer is hidden by CSS, so skip its nodes too.
   const showHover = !document.documentElement.classList.contains('low-end-mode');
   function createMovieCardHTML(m, i) {
+    m = window.mzDates.record(m);
     const type   = m.media_type || (m.name && !m.title ? 'tv' : 'movie');
     const year   = (m.release_date || m.first_air_date || '').slice(0, 4);
     const genres = (m.genre_ids||[]).slice(0,2).map(id => GENRE_MAP[id]).filter(Boolean);
     const rDateStr = m.release_date || m.first_air_date;
+    const until = releaseDays(rDateStr,gridDay);
+    const pending = until===null || until>0;
+    if (pending && !isSearchResultsMode && !isWatchlistMode) return '';
     const isHot  = m.popularity > 100 && ((m.vote_count || 0) > 50 || (mzNow - new Date(rDateStr || '2000-01-01')) / (1000*60*60*24) < 60);
 
     // -- PRINT QUALITY BADGE --
@@ -10237,7 +10230,8 @@ function renderMovies(movies, append = false) {
      *  a previous session. upgradedDaysAgo moves on day boundaries against
      *  thresholds of 25/55/85 days, so a state stamped within the hour cannot
      *  differ from one derived now; past that, recompute. */
-    const cachedQuality = (m._qualityAt && mzNow - m._qualityAt < MZ_QUALITY_REUSE_MS)
+    const cachedQuality = (m._qualityAt && mzNow - m._qualityAt < MZ_QUALITY_REUSE_MS &&
+      upcomingToday(m._qualityAt)===gridDay && m._qualityState?.daysOld===-until)
       ? m._qualityState
       : null;
     const qualityState = cachedQuality || titleQualityState(m, mzNow);
@@ -10252,14 +10246,12 @@ function renderMovies(movies, append = false) {
     // upgrade. The second one is why a months-old film that just got its HD
     // print looks new again — same event that lifts it back up the feed.
     let freshBadge = '';
-    const daysOld = qualityState.daysOld;
-    if (daysOld != null) {
-      if (daysOld >= 0 && daysOld <= 3) freshBadge = '<div class="card-fresh card-fresh-today">TODAY</div>';
-      else if (daysOld <= 7) freshBadge = '<div class="card-fresh card-fresh-new">NEW</div>';
-      else if (daysOld <= 14) freshBadge = '<div class="card-fresh card-fresh-recent">THIS WEEK</div>';
-      else if (qualityState.upgradedDaysAgo != null && qualityState.upgradedDaysAgo <= QUALITY_UPGRADE_BADGE_DAYS) {
-        freshBadge = '<div class="card-fresh card-fresh-upgrade">NEW ' + escapeHTML(qual) + '</div>';
-      }
+    if (pending) {
+      freshBadge = '<div class="card-fresh card-fresh-new">'+(until===null?'TBA':'UPCOMING')+'</div>';
+    } else if (until===0) freshBadge = '<div class="card-fresh card-fresh-today">TODAY</div>';
+    else if (until>-7) freshBadge = '<div class="card-fresh card-fresh-new">NEW</div>';
+    else if (qualityState.upgradedDaysAgo != null && qualityState.upgradedDaysAgo <= QUALITY_UPGRADE_BADGE_DAYS) {
+      freshBadge = '<div class="card-fresh card-fresh-upgrade">NEW ' + escapeHTML(qual) + '</div>';
     }
     // -- HINDI DUBBED BADGE: Show on Hollywood/Japanese/Korean movies (likely dubbed)
     const dubbedLangs = ['en', 'ja', 'ko', 'fr', 'es', 'de']; // Languages that are commonly dubbed to Hindi
@@ -10269,7 +10261,7 @@ function renderMovies(movies, append = false) {
       // data-id / data-type replace the per-card closures the delegated handlers
       // used to need. willChange and animationDelay ride along in the same parse
       // instead of costing two element.style writes each.
-      `<div class="movie-card" role="button" tabindex="0" data-id="${m.id}" data-type="${type}"` +
+      `<div class="movie-card" role="button" tabindex="0" data-id="${m.id}" data-type="${type}" data-release="${until===null?'':rDateStr}"` +
         ` style="will-change:auto;animation-delay:${((i % 24) * 0.04)}s">` +
         '<div class="card-poster">' +
           // A single w342 src made every device download the same bytes: ~2.6x the
@@ -10292,11 +10284,11 @@ function renderMovies(movies, append = false) {
              *  decides to start a lazy poster, it must not outbid the hero.
              */
             ` loading="lazy" fetchpriority="low" decoding="async">` +
-          `<div class="card-quality ${qualClass||''}">${qual}</div>` +
-          (isHot ? '<div class="card-hot">HOT</div>' : '') +
+          (pending ? '' : `<div class="card-quality ${qualClass||''}">${qual}</div>`) +
+          (!pending && isHot ? '<div class="card-hot">HOT</div>' : '') +
           freshBadge +
-          (isDubbedLikely ? '<div class="card-dubbed">HINDI</div>' : '') +
-          (showHover ? '<div class="card-overlay"><button class="card-play-btn" tabindex="-1" aria-hidden="true">&#9654;</button></div>' : '') +
+          (!pending && isDubbedLikely ? '<div class="card-dubbed">HINDI</div>' : '') +
+          (!pending && showHover ? '<div class="card-overlay"><button class="card-play-btn" tabindex="-1" aria-hidden="true">&#9654;</button></div>' : '') +
         '</div>' +
         cardInfoHTML(m.title || m.name, m.vote_average, year, m.original_language, genres) +
       '</div>'
@@ -11070,7 +11062,7 @@ function renderWatchlist() {
   if (h) {
     h.innerHTML = 'MY WATCHLIST' + (watchlist.length > 0 ? ' <button onclick="clearWatchlist()" class="clear-watchlist-btn"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg> Clear All</button>' : '');
   }
-  renderMovies(watchlist);
+  if (watchlist.length) window.mzDates.showSaved(watchlist);
   if (!watchlist.length) {
     const grid = document.getElementById('movieGrid');
     if (grid) grid.innerHTML = '<div class="no-results"><h3>Your watchlist is empty</h3><p>Use the bookmark on a featured title or choose Watchlist on any movie or series.</p></div>';
@@ -11222,7 +11214,7 @@ async function openUpcomingDetail(id, type, activationEvent) {
     // catalogue snapshots. Reuse the response for repeat taps within 15 min.
     const path = '/' + mediaType + '/' + id;
     const refresh = Date.now() - (upcomingChecks.get(path) || 0) > 15 * 60 * 1000;
-    const details = await tmdb(path, detailParams('videos,credits'), refresh);
+    let details = await tmdb(path, detailParams(mediaType), refresh);
     
     // If another request was started while this one was loading, discard this result
     if (request.signal.aborted) return;
@@ -11243,6 +11235,7 @@ async function openUpcomingDetail(id, type, activationEvent) {
       return;
     }
     
+    if (mediaType==='movie') details=window.mzDates.details(details);
     upcomingChecks.set(path, Date.now());
     currentUpcomingMovie = details;
     
@@ -11871,7 +11864,7 @@ async function intelligentMovieSearch(query, limit = 20, signal = null) {
 
   // No engine (script blocked) -> still show plain TMDb order.
   if (!engine) {
-    const fallback = directMedia.slice(0, limit);
+    const fallback = await window.mzDates.sync(directMedia.slice(0, limit));
     const value = { results: fallback, correction: null };
     cacheSearchResult(cacheKey, value);
     return value;
@@ -11901,16 +11894,14 @@ async function intelligentMovieSearch(query, limit = 20, signal = null) {
     if (item._matchedPerson) item._matchQuality = 'With ' + item._matchedPerson;
   });
   const person = personFound ? bestPerson : null;
-  const value = { results: ranked.slice(0, limit), correction, fixed, person };
+  const value = { results: await window.mzDates.sync(ranked.slice(0, limit)), correction, fixed, person };
   cacheSearchResult(cacheKey, value);
   return value;
 }
 
 function openSearchResult(item, activationEvent) {
   const type = getSearchMediaType(item);
-  const releaseDate = item.release_date || item.first_air_date || '';
-  const isUpcomingMovie = type === 'movie' && releaseDate && releaseDate > new Date().toISOString().slice(0, 10);
-  if (isUpcomingMovie && typeof openUpcomingDetail === 'function') openUpcomingDetail(item.id, undefined, activationEvent);
+  if (!releasedTitle(window.mzDates.record(item),upcomingToday())) openUpcomingDetail(item.id,type,activationEvent);
   else openModal(item.id, type, activationEvent);
   // CLEAN UI: selecting a movie always tears the dropdown down.
   debouncedSuggest.cancel();
@@ -11970,7 +11961,7 @@ function renderSearchDropdown(query, search) {
     results.forEach((item, index) => {
       const type = getSearchMediaType(item);
       const releaseDate = item.release_date || item.first_air_date || '';
-      const upcoming = releaseDate && releaseDate > new Date().toISOString().slice(0, 10);
+      const upcoming = !releasedTitle(item,upcomingToday());
       const title = item.title || item.name || '';
       const resultItem = document.createElement('div');
       resultItem.className = 'search-result-item';
@@ -12078,6 +12069,7 @@ async function searchAndDisplay(query) {
     // every Ben 10); off-topic matches and fan uploads are dropped.
     const plus = window.MZSearchPlus;
     if (plus && movies.length) movies = await plus.franchise(query, search.fixed, movies, tmdb, search.person).catch(() => movies);
+    movies = await window.mzDates.sync(movies);
     if (signal && signal.aborted) return;
     allMovies = movies;
     if (heading) heading.textContent = searchHeadingText(query);

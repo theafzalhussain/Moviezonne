@@ -386,7 +386,20 @@ check('L3 service worker caches the shell and TMDB images', () => {
 
 check('L4 origin caches TMDB responses and coalesces upstream calls', () => {
   const server = fs.readFileSync('server.js', 'utf8');
-  assert.ok(/new NodeCache\(\{ stdTTL: \d+ \}\)/.test(server), 'no server-side response cache');
+  const caches = server.slice(server.indexOf('function createBoundedCache('), server.indexOf('function fetchTmdbOnce('));
+  const {apiCache, staleCache} = require('node:vm').runInNewContext(
+    caches + '\n;({apiCache, staleCache})', { NodeCache: require('node-cache') });
+  try {
+    for (const [cache, seconds] of [[apiCache,7200], [staleCache,86400]]) {
+      const start = Date.now();
+      cache.set('test', { results: [1] });
+      assert.equal(cache.get('test').results[0], 1);
+      assert.ok(Math.abs(cache.getTtl('test') - start - seconds * 1000) < 1000);
+    }
+  } finally {
+    apiCache.close();
+    staleCache.close();
+  }
   assert.ok(/function fetchTmdbOnce/.test(server),
     'no upstream coalescing: N concurrent users asking for the same URL would each hit TMDB');
   assert.ok(/staleCache/.test(server), 'no stale copy to serve when TMDB is down');

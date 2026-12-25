@@ -655,7 +655,7 @@ async function processDueNotifications(env) {
   const store = subsStore(env);
   if (!store) return { checked: 0, sent: 0, failed: 0 };
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = new Date(Date.now() + 19800000).toISOString().slice(0, 10); // IST release day
   const entries = await listEntries(store, 'notify:', MAX_DUE_PER_RUN);
 
   /*  One list() instead of a read per row: a row whose metadata says it is not

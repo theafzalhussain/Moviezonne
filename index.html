@@ -13,7 +13,7 @@
 <script>(function(){try{var n=navigator,u=n.userAgent||'',t=/\b(?:smart-?tv|smarttv|googletv|android\s*tv|appletv|tvos|crkey|roku|web0?s|tizen|vidaa|hbbtv|netcast|viera|bravia|aquos)\b|\bAFT[A-Z0-9]/i.test(u),m=!t&&/Mobi|Android|iPhone|iPad/i.test(u),l=(n.deviceMemory&&n.deviceMemory<4)||(n.hardwareConcurrency&&n.hardwareConcurrency<4),r=false;try{r=window.matchMedia('(prefers-reduced-motion: reduce)').matches}catch(e){}if(m||l||r)document.documentElement.classList.add('low-end-mode')}catch(e){}})();</script>
 <link rel="preconnect" href="https://image.tmdb.org">
 
-<link rel="stylesheet" href="/moviezone.min.css?v=9.37">
+<link rel="stylesheet" href="/moviezone.min.css?v=9.38">
 <!--MZ_PERF_HEAD-->
 <link rel="preload" as="image" media="(max-width: 767px) and (orientation: portrait)" href="https://image.tmdb.org/t/p/w780/jzPwsojjFStf5lR5Nm07w2hH56G.jpg" fetchpriority="high">
 <link rel="preload" as="image" media="(max-width: 1024px) and (min-width: 768px), (max-width: 1024px) and (orientation: landscape)" href="https://image.tmdb.org/t/p/w780/tXNt66khUBZcusc22INKCeGRr4l.jpg" fetchpriority="high">
@@ -28,7 +28,7 @@
 <link rel="preload" href="/fonts/outfit-latin-var.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/bebas-neue-latin-400.woff2" as="font" type="font/woff2" crossorigin>
 
-<link rel="preload" href="/moviezone.min.js?v=18.21" as="script">
+<link rel="preload" href="/moviezone.min.js?v=18.22" as="script">
 
 <style id="mz-fonts">
 @font-face{font-family:'Outfit';font-style:normal;font-weight:300 900;font-display:swap;src:url(/fonts/outfit-latin-var.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
@@ -440,27 +440,7 @@
 <meta name="apple-mobile-web-app-title" content="MovieZone">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
 
-<!-- ════════════════════════════════════════════════════════════════════
-     The stylesheets and script preloads that used to live here now sit in the
-     CRITICAL RESOURCE DISCOVERY block at the top of <head>.
 
-     They point at the MINIFIED bundles on purpose. `npm run build` has always
-     produced moviezone.min.css / moviezone.min.js, and vercel.json even
-     whitelists them for deployment, but the tags here still requested the
-     unminified sources — so every visitor downloaded and parsed the dev files
-     while the optimised ones sat unused in the deployment. Measured over the
-     four core assets: 754 KB raw / 182 KB gzipped before, 425 KB / 100 KB after.
-     The raw-byte figure is the one that matters most for a mid-range phone,
-     because that is the JS the main thread has to parse and compile.
-
-     Note there are no `preload as="style"` hints: a <link rel="stylesheet"> is
-     already the highest-priority request the browser makes, so preloading the
-     same URL only produces duplicate-priority warnings in Lighthouse.
-
-     If you add an asset, add it to `npm run build` AND to sw.js's
-     STATIC_ASSETS in the same commit, and bump the ?v= on both sides.
-     asset-perf-check.js fails the build if those three drift apart.
-     ════════════════════════════════════════════════════════════════════ -->
 
 <!-- Critical inline CSS: styles the crawlable SEO/FAQ block and keeps the
      below-fold work off the first paint. Inlined on purpose — one extra CSS
@@ -1249,7 +1229,7 @@ html.mz-ad-native-off .mz-ad-slot{display:none}
   </ul>
 </section>
 
-<link rel="stylesheet" href="/discovery.css?v=5" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="/discovery.css?v=6" media="print" onload="this.media='all'">
 <section id="mz-discovery" aria-label="Discover" hidden></section>
 
 <section id="top10-trending" class="top10-section" aria-labelledby="top10Heading" hidden>
@@ -1483,7 +1463,7 @@ html.mz-ad-native-off .mz-ad-slot{display:none}
       <h2>UPCOMING RELEASES</h2>
     </div>
   </div>
-  <p class="md-date-source">TMDB primary release dates · Local cinema and streaming dates may differ.</p>
+  <p class="md-date-source">India release dates · IST · Cinema and streaming dates may differ.</p>
   <div class="upcoming-grid" id="upcomingGrid">
     <div class="skeleton skeleton-card"></div>
     <div class="skeleton skeleton-card"></div>
@@ -1783,6 +1763,7 @@ html.mz-ad-native-off .mz-ad-slot{display:none}
     </nav>
     <nav class="footer-col" aria-label="Series and Discover">
       <h4>Series &amp; Discover</h4>
+      <a href="/party.html">Join Watch Party</a>
       <a href="/series/web-series" onclick="filterCat('tv', event)" title="Watch Latest Web Series Online">Web Series</a>
       <a href="/series/anime" onclick="filterCat('anime', event)" title="Watch Anime Online with Hindi Dub">Anime</a>
       <a href="/series/kdrama" title="Watch Korean Drama Online">K-Drama</a>
@@ -1837,9 +1818,10 @@ html.mz-ad-native-off .mz-ad-slot{display:none}
               <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
               <span>Download</span>
             </button>
-            <!-- Language & quality dropdowns hidden from UI (kept in DOM so player
-                 still reads defaults and the language quick-buttons can update them). -->
-            
+            <button type="button" class="btn-watchlist" style="grid-column:1/-1" onclick="const m=currentModalMovie,t=m?.media_type==='tv',s=document.getElementById('seasonInput')?.value,e=document.getElementById('episodeInput')?.value;if(!m||t&&!(+s&&+e))showToast('Wait for title details or select an episode.');else location.href='/party.html#'+m.media_type+'/'+m.id+(t?'/'+s+'/'+e:'')">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21v-2a7 6 0 0 1 14 0v2M16 4a4 4 0 0 1 0 8m2 2q4 1 4 7"/></svg>
+              <span>Watch Party</span>
+            </button>
             </div>
             <div class="select-group" id="tvSelectGroup" style="display:none; margin-top: 10px;">
               <div style="display:flex; align-items:center; gap: 0.5rem; background: rgba(30, 30, 42, 0.4); border: 1px solid rgba(255,255,255,0.18); border-radius: 12px; padding: 0.25rem 0.75rem;">
@@ -1966,11 +1948,12 @@ html.mz-ad-native-off .mz-ad-slot{display:none}
 <!-- Root-absolute bundle URLs support nested detail routes. -->
 <script src="/tv-mode.min.js?v=2.0" defer></script>
 <script src="/search-engine.min.js?v=2.1" defer></script>
-<script src="/moviezone.min.js?v=18.21" defer></script>
+<script src="/release-dates.js?v=1" defer></script>
+<script src="/moviezone.min.js?v=18.22" defer></script>
 <script src="/tv-perf.min.js?v=1" defer></script>
 <script src="/mz-pwa.min.js?v=2" defer></script>
-<script src="/collections-hub.min.js?v=1" defer></script>
-<script src="/discovery.js?v=5" defer fetchpriority="low"></script>
+<script src="/collections-hub.min.js?v=2" defer></script>
+<script src="/discovery.js?v=7" defer fetchpriority="low"></script>
 <script>
 /*  ── pwa-install.min.js is NOT loaded with the others ─────────────────────────
  *  It was a fourth `defer` script, so its 30 KB was parsed and executed inside

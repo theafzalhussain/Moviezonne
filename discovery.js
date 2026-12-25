@@ -19,7 +19,7 @@
   function unique(items) {
     const seen = new Set();
     const current = upcomingToday();
-    return items.filter(m => {
+    return items.map(window.mzReleaseRecord).filter(m => {
       if (!m || !Number.isSafeInteger(+m.id) || +m.id <= 0 || m.adult ||
           typeof (m.title || m.name) !== 'string' || !m.poster_path || isFeedBlocked(m) ||
           releaseDays(date(m),current)===null || seen.has(key(m))) return false;
@@ -106,23 +106,27 @@
   };
   const icon = k => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[k]+'"/></svg>';
   const arrow = (name,dir,label) => '<button type="button" class="md-arrow" data-'+name+'="'+dir+'" aria-label="'+label+'">'+icon(dir<0?'left':'right')+'</button>';
-  root.innerHTML = '<div class="md-header"><h2>'+icon('spark')+'Discover</h2>'+
-    '<button type="button" class="md-today" data-today hidden>'+icon('calendar')+'Today</button>'+
-    '<button type="button" class="md-dice" data-draw>'+icon('dice')+'<span>Surprise me</span></button></div>'+
+  root.innerHTML = '<div class="md-header">'+
+    '<h2><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M14 3Q15 16 27 18Q15 20 14 33Q12 20 1 18Q12 16 14 3ZM28 0Q29 7 35 8Q29 9 28 16Q27 9 21 8Q27 7 28 0ZM29 22Q30 27 34 28Q30 29 29 34Q28 29 24 28Q28 27 29 22Z"/></svg>Discover</h2>'+
+    '<div class="md-note" role="status"></div>'+
     '<div class="md-tabs" role="group" aria-label="Explore titles">'+
     ['For you','By mood','Release calendar'].map((label,i) => '<button type="button" data-view="'+i+'" aria-pressed="'+(i===0)+'">'+
       icon(['spark','mood','calendar'][i])+label+'</button>').join('')+'</div>'+
+    '<div class="md-tools"><button type="button" class="md-today" data-today hidden>'+icon('calendar')+'Today</button>'+
+    '<button type="button" class="md-dice" data-draw>'+icon('dice')+'<span>Surprise me</span></button>'+
+    '<div class="md-nav" hidden>'+arrow('step',-1,'Previous picks')+arrow('step',1,'Next picks')+'</div></div></div>'+
     '<div class="md-moods" role="group" aria-label="Choose a mood" hidden>'+
     moods.map(([label],i)=>'<button type="button" data-mood="'+i+'">'+label+'</button>').join('')+'</div>'+
-    '<div class="md-due" role="status" hidden></div><div class="md-note" role="status"></div><div class="md-stage"></div>';
+    '<div class="md-due" role="status" hidden></div><div class="md-stage"></div>';
   const $ = sel => root.querySelector(sel);
   const stage = $('.md-stage'), note = $('.md-note'), dice = $('.md-dice');
+  const nav = $('.md-nav');
   dice.disabled = true;
   root.hidden = false;
-  let view = 0, mood = 0, focusDay = '', month = shift(new Date(),0);
+  let view = 0, mood = 0, focusDay = '', month = shift(dayDate(upcomingToday()),0);
   let items = [], picked = null, lastPick = null, version = 0, mounted = false;
   const used = new Set(), cache = new Map();
-  const today = () => dayKey(new Date());
+  const today = () => upcomingToday();
   // Device-only reminders stay visible until dismissed, including after a reload.
   let previousDue = '';
   function displayDue() {
@@ -142,6 +146,26 @@
     if (releaseDay===today()) return;
     releaseDay=today();
     cache.clear();
+    intelligentSearchCache.clear();
+    window.mzDates.reset();
+    detailDates.clear();
+    _mzFeedPools.clear();
+    _mzQualityFetches.clear();
+    for (const url of tmdbCache.keys()) {
+      if (MZ_TMDB_VOLATILE_RE.test(url)) tmdbCache.delete(url);
+    }
+    if (isWatchlistMode) renderWatchlist();
+    else if (isSearchResultsMode && allMovies.length) renderMovies(allMovies);
+    else if (allMovies.length) {
+      if (isFullViewMovies) renderMovies(allMovies);
+      else renderCurrentFeedPage();
+      if (!isLoadingMore && !isFullViewMovies && mzFeedPage===1 && navigator.onLine!==false) {
+        loadMovies(mzFeedPagerCategory);
+      }
+    }
+    if (carouselMovies.length) refreshCarouselIfStale();
+    if (_mzTop10CacheDay) loadTop10();
+    if (mounted && view!==2 && !picked) picks();
     if (currentUpcomingMovie) renderReleaseCountdown(releaseDays(date(currentUpcomingMovie)));
     if (view===2) calendar();
     if (upcomingRendered && !upcomingBusy) {
@@ -152,8 +176,7 @@
   }
   function rollover() {
     displayDue();
-    const next = new Date();
-    next.setHours(24,0,1,0);
+    const next = Date.parse(today()+'T00:00:00+05:30') + 86400000;
     setTimeout(() => {
       rollover();
       checkDate();
@@ -165,11 +188,13 @@
   document.addEventListener('visibilitychange',()=>{ if (!document.hidden) checkDate(); });
   const poster = m => '<img alt="" loading="lazy" decoding="async" src="'+art(m)+'">';
   const busy = text => {
+    nav.hidden = true;
     note.textContent = text;
     stage.innerHTML = '<div class="md-loading" aria-hidden="true">'+ '<i></i>'.repeat(8) +'</div>';
   };
   busy('Finding your next watch…');
   function message(text) {
+    nav.hidden = true;
     stage.innerHTML = '<div class="md-empty">'+text+' <button type="button" data-retry>Retry</button></div>';
   }
 
@@ -203,13 +228,12 @@
           (category ? '<span class="md-genre">'+esc(category)+'</span>' : '')+
         '</span></span></button>';
     }).join('');
-    stage.innerHTML = '<div class="md-rail">'+cards+'</div><div class="md-nav">'+
-      arrow('step',-1,'Previous picks')+arrow('step',1,'Next picks')+'</div>';
+    stage.innerHTML = '<div class="md-rail">'+cards+'</div>';
     const rail = $('.md-rail');
     function edges() {
       if (!rail.isConnected) return;
       const max = rail.scrollWidth-rail.clientWidth;
-      $('.md-nav').hidden = max <= 1;
+      nav.hidden = max <= 1;
       $('[data-step="-1"]').disabled = rail.scrollLeft <= 1;
       $('[data-step="1"]').disabled = rail.scrollLeft >= max-2;
     }
@@ -223,6 +247,7 @@
 
   function surprise() {
     if (!items.length || view===2) return;
+    nav.hidden = true;
     picked = lastPick = draw(items.slice(0,30), used, lastPick);
     const index = items.indexOf(picked);
     dice.querySelector('span').textContent = 'Pick again';
@@ -270,7 +295,7 @@
     const favorites = result.interests.map(genre).filter(Boolean).slice(0,2);
     note.textContent = view===1 ? moods[mood][0]+' picks · Movies & series' :
       favorites.length ? 'Inspired by your activity · '+favorites.join(' & ') :
-      'Popular picks · Save titles to personalise this row';
+      'Save titles to personalise your picks';
     if (items.length) renderRail();
     else message('No new matches found. Try another mood or refresh your picks.');
   }
@@ -294,8 +319,8 @@
 
   // Prefer the title detail response over older discover results for this visit.
   const detailDates = new Map();
-  window.mzReleaseRecord = m => m && detailDates.has(m.id) ?
-    {...m,release_date:detailDates.get(m.id)} : m;
+  window.mzReleaseRecord = m => m && type(m)==='movie' && detailDates.has(m.id) ?
+    {...m,release_date:detailDates.get(m.id)} : window.mzDates.record(m);
   window.mzUpdateRelease = (details,days) => {
     const iso = days===null ? '' : details.release_date;
     const index = allUpcoming.findIndex(m=>m.id===details.id);
@@ -327,14 +352,14 @@
   async function calendar(selected='') {
     const token = ++version;
     const restoreMonth = stage.contains(document.activeElement);
-    const now = new Date();
+    const now = dayDate(today());
     const base = shift(now,0);
     if (month < base) month=base;
     const start = dayKey(month<now ? now : month);
     const next = shift(month,1);
     const end = dayKey(new Date(next.getFullYear(),next.getMonth(),0,12));
-    const query = (a,b) => discover({'primary_release_date.gte':a,'primary_release_date.lte':b});
-    const valid = rows => unique(rows.map(window.mzReleaseRecord).filter(m => m && type(m)==='movie' && date(m)>=start && date(m)<=end));
+    const query = (a,b) => discover({'release_date.gte':a,'release_date.lte':b});
+    const valid = rows => unique(rows).filter(m => type(m)==='movie' && date(m)>=start && date(m)<=end);
     let records = valid(allUpcoming), failed = false;
     items = [];
     note.textContent = 'Upcoming movies · Release dates may change';
@@ -395,6 +420,7 @@
   }
 
   function show() {
+    nav.hidden = true;
     picked=null;
     root.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.view===view));
     root.querySelectorAll('[data-mood]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.mood===mood));
@@ -415,7 +441,7 @@
       return;
     }
     if ('today' in data) {
-      month=shift(new Date(),0);
+      month=shift(dayDate(upcomingToday()),0);
       return calendar(today());
     }
     if ('movieId' in data) {
@@ -430,6 +456,7 @@
     }
     if ('step' in data) {
       const rail = $('.md-rail');
+      if (!rail) return;
       const page = rail.clientWidth + parseFloat(getComputedStyle(rail).columnGap);
       rail.scrollBy({left:+data.step*page,behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth'});
       return;

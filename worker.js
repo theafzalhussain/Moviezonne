@@ -38,6 +38,8 @@
  *  seo-ssr.test.js keeps covering them.
  */
 import seo from './seo-ssr.js';
+import party from './party-room.js';
+import partyEngine from './party-engine.js';
 
 /*  Per-platform OTT charts. Imported the same way seo-ssr.js is — a CommonJS
  *  module that the bundler resolves — so one implementation serves both the
@@ -1799,7 +1801,7 @@ const SSR_DETAIL_APPEND = 'credits,similar,recommendations,videos,watch/provider
  */
 function ssrTmdb(env, ctx, opts) {
   return async (apiPath, params) => {
-    const query = new URLSearchParams(params || {}).toString();
+    const query = new URLSearchParams(apiPath==='/discover/movie' ? {...params,region:'IN'} : params || {}).toString();
     const result = await fetchTmdbJson(apiPath + (query ? '?' + query : ''), env, ctx, opts);
     if (result.status !== 200) {
       const err = new Error('TMDB responded ' + result.status);
@@ -2802,7 +2804,19 @@ async function heroBackdropPath(env, ctx) {
   try {
     const result = await fetchTmdbJson(HERO_TRENDING_PATH, env, ctx);
     if (result.status !== 200) return null;
-    const first = (JSON.parse(result.text).results || [])[0];
+    // The preload is visible before the client carousel applies its filters.
+    const today = new Date(Date.now()+19800000).toISOString().slice(0,10);
+    const first = (JSON.parse(result.text).results || []).find(m =>
+      m && !m.adult && seo.isCalendarDate(m.release_date) && m.release_date<=today &&
+      HERO_IMG_PATH_RE.test(m.backdrop_path));
+    if (first && Date.parse(today)-Date.parse(first.release_date)<=14*86400000) {
+      const dates = await fetchTmdbJson('/movie/'+first.id+'/release_dates',env,ctx);
+      if (dates.status!==200) return null;
+      const india = (JSON.parse(dates.text).results || []).find(r=>r.iso_3166_1==='IN');
+      const local = (india?.release_dates || []).filter(d=>[2,3,4].includes(d.type))
+        .map(d=>String(d.release_date).slice(0,10)).filter(seo.isCalendarDate).sort()[0];
+      if (local && local>today) return null;
+    }
     const path = first && first.backdrop_path;
     const poster = first && first.poster_path;
     /*  Validated, not trusted. This value is interpolated into a URL in a
@@ -3073,6 +3087,20 @@ async function serveHome(request, env, ctx, url) {
   return notModified(request, response) || response;
 }
 
+// Every connection for an invitation reaches the same live Durable Object.
+export class WatchParty {
+  async fetch(request) {
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    server.accept();
+    if (!this.room) this.room = new party.PartyRoom(() => { this.room = null; });
+    if (new URL(request.url).pathname === '/api/party-io/') partyEngine(server, this.room);
+    else this.room.attach(server);
+    return new Response(null, { status: 101, webSocket: client,
+      headers: { 'Sec-WebSocket-Protocol': request.headers.get('Sec-WebSocket-Protocol') } });
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -3083,7 +3111,17 @@ export default {
       return Response.redirect(`https://moviezone.dev${url.pathname}${url.search}`, 301);
     }
 
-    /*  /api/* is decided entirely inside routeApi. The TMDB proxy runs its own
+    if (url.pathname === '/api/watch-party' || url.pathname === '/api/party-io/') {
+      const id = request.headers.get('Sec-WebSocket-Protocol');
+      if (request.method !== 'GET' || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket' ||
+          request.headers.get('Origin') !== url.origin || !party.allowParty(url.origin, url.host, id)) {
+        return new Response('WebSocket required', { status:403 });
+      }
+      if (!env.WATCH_PARTY) return new Response('Rooms unavailable', { status:503 });
+      return env.WATCH_PARTY.get(env.WATCH_PARTY.idFromName(id)).fetch(request);
+    }
+
+    /*  Other /api/* requests are decided entirely inside routeApi. The TMDB proxy runs its own
      *  edge layer inside fetchTmdbJson (so the proxy, the batch, SSR and the hero
      *  share ONE cache entry per path), the batch has its plan-level colo layer,
      *  and the push endpoints are per-subscriber and must never be shared. The

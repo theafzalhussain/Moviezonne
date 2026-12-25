@@ -1,0 +1,267 @@
+'use strict';
+const http = require('node:http');
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {once} = require('node:events');
+const {randomBytes} = require('node:crypto');
+const WebSocket = require('ws');
+const {attachParty} = require('./party-node');
+
+const secret = () => randomBytes(32).toString('hex');
+const roomId = () => 'mz.'+randomBytes(16).toString('hex');
+const media = {type:'tv',id:23,season:2,episode:8};
+const hostKey = secret();
+
+async function setup(t, urlOnly = false) {
+  const server = http.createServer();
+  const stop = attachParty(server);
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  const base = process.env.PARTY_TEST_URL || 'http://127.0.0.1:'+server.address().port;
+  const clients = [];
+  t.after(() => {
+    clients.forEach(c=>c.terminate());
+    stop();
+    server.close();
+  });
+  if (urlOnly) return base;
+  return async (room, origin=base) => {
+    const ws = new WebSocket(base.replace(/^http/,'ws')+'/api/watch-party',room,{origin});
+    clients.push(ws);
+    ws.write = data => ws.send(JSON.stringify(data));
+    ws.expect = (op) => new Promise((resolve,reject) => {
+      const fail = () => reject(Error('Disconnected before '+op));
+      ws.once('close',fail);
+      function read(raw) {
+        const msg=JSON.parse(raw);
+        if (msg.op !== op) return;
+        ws.off('message',read);
+        ws.off('close',fail);
+        resolve(msg);
+      }
+      ws.on('message',read);
+    });
+    ws.start = data => {
+      const welcome = ws.expect('welcome');
+      ws.write(data);
+      return welcome;
+    };
+    await once(ws,'open');
+    return ws;
+  };
+}
+
+test('two guests follow host and late join receives the current timeline', {timeout:10000}, async t=>{
+  const connect = await setup(t), room = roomId();
+  const host = await connect(room);
+  const welcome = await host.start({op:'create',key:hostKey,media});
+  assert.equal(welcome.host,true);
+  const guest = await connect(room);
+  const joined = await guest.start({op:'join'});
+  assert.deepEqual(joined.media,media);
+  assert.equal(joined.host,false);
+  assert.ok(!JSON.stringify(joined).includes(hostKey));
+  let rev = 0;
+  for (const [op,time,playing] of [['play',1,true],['seek',71.5,true],['pause',73,false],['seek',0,false],['play',14,true]]) {
+    const next = guest.expect(op);
+    host.write({op,time,playing,rate:1});
+    const event = await next;
+    assert.equal(event.rev,++rev);
+    assert.equal(event.state.time,time);
+    assert.equal(event.state.playing,playing);
+    assert.ok(event.now>=event.state.at);
+  }
+  const late = await connect(room);
+  const snapshot = await late.start({op:'join'});
+  assert.equal(snapshot.rev,rev);
+  assert.equal(snapshot.state.time,14);
+  const paused = guest.expect('pause');
+  host.close();
+  assert.equal((await paused).state.playing,false);
+  const back = await connect(room);
+  assert.equal((await back.start({op:'join',key:hostKey})).host,true);
+  const closed = once(late,'close');
+  back.write({op:'leave'});
+  assert.equal((await closed)[0],4000);
+});
+
+test('foreign origins, unknown invitations, forged control and invalid input fail closed',{timeout:10000},async t=>{
+  const connect = await setup(t), room = roomId();
+  await assert.rejects(connect(room,'https://elsewhere.invalid'),/403/);
+  const host = await connect(room);
+  await host.start({op:'create',media,key:hostKey});
+  async function refused(id,initial,next,code) {
+    const ws = await connect(id);
+    const closed = once(ws,'close');
+    if (next) { await ws.start(initial); ws.write(next); }
+    else ws.write(initial);
+    assert.equal((await closed)[0],code);
+  }
+  await refused(roomId(),{op:'join'},null,4004);
+  await refused(room,{op:'join',key:secret()},null,4001);
+  await refused(room,{op:'create',media,key:secret()},null,4009);
+  await refused(room,{op:'join'},{op:'play',rate:1,time:1,playing:true},4001);
+  const guest=await connect(room);
+  assert.equal((await guest.start({op:'join'})).rev,0);
+  const closed = once(host,'close');
+  host.write({op:'seek',time:-5,playing:true,rate:1});
+  assert.equal((await closed)[0],4001);
+});
+
+test('room capacity and timeline stay isolated across invitations', {timeout:12000},async t=>{
+  const connect = await setup(t), a = roomId(), b = roomId();
+  const hostA = await connect(a), hostB = await connect(b);
+  await hostA.start({op:'create',media,key:secret()});
+  await hostB.start({op:'create',media:{type:'movie',id:42},key:secret()});
+  const guests = [];
+  for (let i=0; i<11; i++) {
+    const guest = await connect(a);
+    await guest.start({op:'join'});
+    guests.push(guest);
+  }
+  const extra = await connect(a);
+  const full = once(extra,'close');
+  extra.write({op:'join'});
+  assert.equal((await full)[0],4003);
+  const synced = guests[10].expect('seek');
+  hostA.write({op:'seek',time:245,rate:1,playing:false});
+  assert.equal((await synced).state.time,245);
+  const guestB = await connect(b);
+  const snapshot = await guestB.start({op:'join'});
+  assert.equal(snapshot.media.id,42);
+  assert.equal(snapshot.state.time,0);
+  const ended = once(guests[0],'close');
+  hostA.write({op:'leave'});
+  assert.equal((await ended)[0],4000);
+  const live = guestB.expect('play');
+  hostB.write({op:'play',time:5,rate:1,playing:true});
+  assert.equal((await live).state.time,5);
+});
+
+const { io } = require('socket.io-client');
+async function socketClient(t, url, id, hello) {
+  const socket = io(url, {path:'/api/party-io', protocols:['mz.'+id], transports:['websocket'],
+    extraHeaders:{Origin:url}, forceNew:true, reconnection:false});
+  t.after(() => socket.disconnect());
+  socket.next = op => new Promise(resolve => {
+    const listener = msg => {
+      if (msg.op===op) { socket.off('party',listener); resolve(msg); }
+    };
+    socket.on('party',listener);
+  });
+  socket.sendParty = data => socket.emit('party',data);
+  const first = await new Promise((resolve,reject) => {
+    socket.once('connect_error',reject);
+    socket.once('party',resolve);
+    socket.once('party:close',resolve);
+    socket.on('connect',()=>socket.sendParty(hello));
+  });
+  socket.first = first;
+  return socket;
+}
+
+test('Socket.IO rooms sync over the same code from different clients',{timeout:10000},async t=>{
+  const base = await setup(t, true);
+  const room = 'F2H68V5K7T';
+  const host = await socketClient(t,base,room,{op:'create',media,key:hostKey,name:'Host'});
+  assert.equal(host.first.host,true);
+  const guest = await socketClient(t,base,room,{op:'join',name:'Dev'});
+  assert.equal(guest.first.host,false);
+  for (const [op,time,playing] of [['play',1,true],['seek',85,true],['pause',90,false]]) {
+    const received = guest.next(op);
+    host.sendParty({op,time,playing,rate:1});
+    assert.equal((await received).state.time,time);
+  }
+  const ended = once(guest,'party:close');
+  host.sendParty({op:'leave'});
+  assert.equal((await ended)[0].code,4000);
+});
+
+test('Code collision, custom seats, chat, readiness, host moderation and reconnection',{timeout:12000},async t=>{
+  const url=await setup(t,true);
+  const id='Z4FG2XRCA3', pass=randomBytes(16).toString('hex');
+  const connect=hello=>socketClient(t,url,id,hello);
+  const host=await connect({op:'create',media,key:hostKey,settings:{capacity:2,title:'Friday night',theme:'mint'}});
+  assert.equal((await connect({op:'create',media,key:secret()})).first.code,4009);
+  const guest=await connect({op:'join',name:'Asha',pass});
+  assert.equal((await connect({op:'join'})).first.code,4003);
+  const ready=host.next('people');
+  guest.sendParty({op:'ready',value:true});
+  const list=await ready;
+  assert.equal(list.members[1].ready,true);
+  assert.equal(list.settings.title,'Friday night');
+  assert.equal(list.settings.theme,'mint');
+  assert.ok(!JSON.stringify(list).includes(pass));
+  const chat=host.next('chat');
+  guest.sendParty({op:'chat',host:true,name:'Spoof',text:'Hello'});
+  const line=await chat;
+  assert.equal(line.name,'Asha');
+  assert.equal(line.host,false);
+  const reaction=guest.next('reaction');
+  host.sendParty({op:'reaction',text:'🍿'});
+  assert.equal((await reaction).text,'🍿');
+  const lock=guest.next('people');
+  host.sendParty({op:'settings',settings:{locked:true,chat:false,theme:'violet'}});
+  assert.equal((await lock).settings.theme,'violet');
+  assert.equal((await connect({op:'join'})).first.code,4006);
+  const gone=host.next('people');
+  guest.disconnect();
+  assert.equal((await gone).count,1);
+  const back=await connect({op:'join',name:'Asha',pass});
+  assert.equal(back.first.host,false);
+  const removed=once(back,'party:close');
+  host.sendParty({op:'remove',id:back.first.id});
+  assert.equal((await removed)[0].code,4007);
+  assert.equal((await connect({op:'join',pass})).first.code,4006);
+  host.sendParty({op:'leave'});
+});
+
+test('Party buttons match the first six watch page players for movies and TV',()=>{
+  const fs=require('node:fs'), vm=require('node:vm');
+  const source=fs.readFileSync(require.resolve('./moviezone-player.js'),'utf8');
+  const watch=vm.runInNewContext(source.slice(source.indexOf('const playerSources = ['),source.indexOf('let currentSourceIdx = 0;'))+
+    ';playerSources',{currentModalMovie:null,isAnimeContent:()=>false});
+  const orderStart=source.indexOf('const order = [',source.indexOf('function renderExternalSources('));
+  const order=vm.runInNewContext(source.slice(orderStart,source.indexOf('];',orderStart)+2)+'order.slice(0,6)');
+  const party=fs.readFileSync(require.resolve('./party.js'),'utf8');
+  const {sources,playerURL}=vm.runInNewContext(party.slice(party.indexOf('  const sources = ['),party.indexOf('  function playerFrame('))+
+    ';({sources,playerURL})');
+  assert.deepEqual(Array.from(sources,p=>p[1]),Array.from(order));
+  for (const m of [{type:'movie',id:123},media]) {
+    for (const [key,name] of sources) {
+      const expected=watch.find(source=>source.name===name).url(m.id,'hi',m.type,m.season,m.episode);
+      assert.equal(playerURL(key,m),expected.replace('autoplay=1','autoplay=0'));
+    }
+  }
+  assert.equal(playerURL('multi',media,{genres:[{id:16}],original_language:'ja'}),'https://vidnest.fun/tv/23/2/8');
+});
+
+test('Only the host switches the room player and late joins get the selected source',{timeout:12000},async t=>{
+  const base=await setup(t,true), id='FCU6R4Z8SB';
+  const host=await socketClient(t,base,id,{op:'create',media,key:hostKey});
+  const guest=await socketClient(t,base,id,{op:'join'});
+  assert.equal(guest.first.state.source,'omni');
+  const playing=guest.next('play');
+  host.sendParty({op:'play',playing:true,time:40,rate:1});
+  await playing;
+  for (const source of ['flicky','ultra','multi','phantom','hindi']) {
+    const next=guest.next('source');
+    host.sendParty({op:'source',source});
+    const {state}=await next;
+    assert.equal(state.source,source);
+    assert.equal(state.playing,false);
+    assert.ok(state.time>=40);
+  }
+  const invalid=host.next('notice');
+  host.sendParty({op:'source',source:'https://invalid.example'});
+  await invalid;
+  const late=await socketClient(t,base,id,{op:'join'});
+  assert.equal(late.first.state.source,'hindi');
+  const closed=once(guest,'party:close');
+  guest.sendParty({op:'source',source:'multi'});
+  assert.equal((await closed)[0].code,4001);
+  const back=late.next('source');
+  host.sendParty({op:'source',source:'omni'});
+  assert.equal((await back).state.source,'omni');
+  host.sendParty({op:'leave'});
+});

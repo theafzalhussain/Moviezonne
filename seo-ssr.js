@@ -1930,9 +1930,15 @@ function renderCategoryPage(slug, cat, results, page, totalPages, latest) {
   const canonicalPath = page > 1 ? basePath + '?page=' + page : basePath;
   const isTv = cat.kind === 'tv';
 
+  const today = istTodayIso();
+  const released = row => {
+    const date = row && (row.release_date || row.first_air_date);
+    return row && row.id && row.poster_path && isCalendarDate(date) && date<=today;
+  };
+  results = (results || []).filter(released);
   // Page 2+ gets its own description so paginated URLs are not duplicates.
   const latestItems = (page === 1 && Array.isArray(latest) && ottLatestParams(cat))
-    ? latest.filter((r) => r && r.id && r.poster_path).slice(0, 12)
+    ? latest.filter(released).slice(0, 12)
     : [];
   const isOtt = latestItems.length >= OTT_FRESH_MIN;
   const description = page > 1
@@ -2259,6 +2265,8 @@ const HOME_LINK_NON_DRAMA_TV = new Set([10763, 10764, 10766, 10767]);
 /** Keeps a row if it belongs on a surface that carries modern streaming titles. */
 function homeLinkKeeps(row, kind) {
   if (!row || !row.id) return false;
+  const date = row.release_date || row.first_air_date;
+  if (date && (!isCalendarDate(date) || date>istTodayIso())) return false;
   if (kind === 'tv') {
     return !(Array.isArray(row.genre_ids) && row.genre_ids.some((g) => HOME_LINK_NON_DRAMA_TV.has(g)));
   }
@@ -2971,7 +2979,7 @@ function registerSeoRoutes(app, deps) {
       : Promise.resolve(null);
     try {
       const data = await tmdb(cat.endpoint, Object.assign(
-        { language: 'en-US', page: String(page) },
+        { language: 'en-US', page: String(page), ...(cat.endpoint==='/discover/movie'?{region:'IN'}:{}) },
         cat.params || {}
       ));
       results = ((data && data.results) || []).filter((r) => r && r.id && r.poster_path);
@@ -3452,7 +3460,7 @@ function registerHomeSsr(app, deps) {
 
     let cache = null;
     try { cache = getCache(); } catch { cache = null; }
-    const cacheKey = 'ssr:home:links';
+    const cacheKey = 'ssr:home:links:'+istTodayIso();
 
     let html;
     try { html = cache && cache.get(cacheKey); } catch { html = null; }

@@ -227,11 +227,11 @@
      *  how much there is to actually watch tonight.
      *  Date-only compare (YYYY-MM-DD sorts lexicographically) — no Date parsing,
      *  no timezone edge where a film flips state depending on the viewer's clock. */
-    const today = new Date().toISOString().slice(0, 10);
+    const today = upcomingToday();
     const dateOf = (item) => item.release_date || item.first_air_date || '';
     const isUpcoming = (item) => {
       const d = dateOf(item);
-      return !d || d > today;
+      return releaseDays(d,today)===null || d > today;
     };
     const upcomingItems = allItems.filter(isUpcoming);
     const releasedCount = allItems.length - upcomingItems.length;
@@ -471,7 +471,8 @@
         fetchUniverseTV(universe),
         whenChStyles()
       ]);
-      if (activeUniverseSlug === slug) renderUniverseDetail(universe, movies, tvSeries);
+      const regional = await window.mzDates.sync(movies);
+      if (activeUniverseSlug === slug) renderUniverseDetail(universe, regional, tvSeries);
     } catch (error) {
       console.warn('[MovieZone] Failed to open universe', slug, error);
       if (detail) detail.innerHTML = '<div class="ch-detail-empty"><div class="ch-detail-empty-icon">⚠️</div><strong>Could not load this universe.</strong><span>Please try again in a moment.</span></div>';

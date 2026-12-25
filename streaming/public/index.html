@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<base href="{{BASE}}">
+<title>MovieZone 4K Library</title>
+<link rel="stylesheet" href="player.css">
+</head>
+<body>
+<h1 style="padding:12px 12px 0">MovieZone 4K Library</h1>
+<div id="grid" class="grid"></div>
+<p id="empty" style="padding:12px;color:#888" hidden>Library khali hai. <code>npm run stream:package -- --input movie.mkv --id my-movie --tmdb 550</code> chalao.</p>
+<script>
+fetch('api/titles').then(r => r.json()).then(list => {
+  const g = document.getElementById('grid');
+  if (!list.length) document.getElementById('empty').hidden = false;
+  list.forEach(t => {
+    const a = document.createElement('a');
+    a.className = 'card'; a.href = 'watch/' + encodeURIComponent(t.id);
+    const img = t.poster ? Object.assign(document.createElement('img'), { src: t.poster, alt: '', loading: 'lazy' })
+                         : Object.assign(document.createElement('div'), { className: 'ph' });
+    const d = document.createElement('div'); d.className = 't';
+    d.textContent = t.title;
+    const s = document.createElement('small');
+    s.textContent = ' ' + [t.year, t.maxHeight >= 2160 ? '4K' : '', t.hdr !== 'sdr' ? t.hdr.toUpperCase() : ''].filter(Boolean).join(' · ');
+    d.appendChild(s); a.append(img, d); g.appendChild(a);
+  });
+});
+</script>
+</body>
+</html>

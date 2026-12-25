@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="hi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<base href="{{BASE}}">
+<title>MovieZone 4K Player</title>
+<link rel="stylesheet" href="player.css">
+</head>
+<body>
+<main id="app">
+  <div id="stage">
+    <video id="v" playsinline controls controlslist="nofullscreen nodownload" crossorigin="anonymous"></video>
+    <div id="bar">
+      <div id="caps" aria-label="Device capability"></div>
+      <div id="controls">
+        <label>Audio <select id="audioSel" aria-label="Audio language"></select></label>
+        <label>Quality <select id="qualSel" aria-label="Quality"><option value="-1">Auto</option></select></label>
+        <label>Stream
+          <select id="protoSel" aria-label="Streaming protocol">
+            <option value="auto">Auto</option>
+            <option value="dash">DASH</option>
+            <option value="hls">HLS</option>
+          </select>
+        </label>
+        <button id="fsBtn" type="button" aria-label="Fullscreen" title="Fullscreen (f)">⛶</button>
+      </div>
+      <span id="info"></span>
+    </div>
+    <div id="err" hidden></div>
+  </div>
+  <h1 id="title">Loading…</h1>
+</main>
+<script src="player.js"></script>
+</body>
+</html>
