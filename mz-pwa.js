@@ -115,54 +115,48 @@
   const servedSpaShell = (response) =>
     !(response.headers.get('content-type') || '').toLowerCase().includes('application/json');
 
-  async function subscribeToPush() {
+  // Readiness can stay pending forever when registration is blocked.
+  async function bounded(task, ms = 6000) {
+    let timer;
     try {
-      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
-        throw new Error('Push notifications are not supported in this browser');
-      }
+      return await Promise.race([task, new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Push timed out')), ms);
+      })]);
+    } finally { clearTimeout(timer); }
+  }
 
-      const reg = await navigator.serviceWorker.ready;
-      let subscription = await reg.pushManager.getSubscription();
+  async function pushApi(path, body) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch(path, {
+        cache: 'no-store', signal: controller.signal,
+        ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body) } : {})
+      });
+      if (!response.ok || servedSpaShell(response)) throw new Error('Push service unavailable');
+      const result = await response.json();
+      if (!result || (body && path !== '/api/notify-movies/list' && result.success !== true)) throw new Error('Push request failed');
+      return result;
+    } finally { clearTimeout(timeout); }
+  }
 
-      if (!subscription) {
-        const response = await fetch('/api/push/vapid-key', { cache: 'no-store' });
-        if (!response.ok || servedSpaShell(response)) {
-          /*  Push is not wired up on this deployment. That is a deployment
-           *  state rather than a fault, so it is said once, plainly — a warning
-           *  carrying a SyntaxError stack taught us to scroll past the console
-           *  instead of reading it. */
-          if (!subscribeToPush.reportedMissing) {
-            subscribeToPush.reportedMissing = true;
-            console.info('[MovieZone] Push notifications are not configured here: '
-              + '/api/push/vapid-key returned ' + response.status + ' '
-              + (response.headers.get('content-type') || 'no content type')
-              + '. Skipping subscription.');
-          }
-          return null;
-        }
-        const { publicKey } = await response.json();
-        if (!publicKey) throw new Error('The push configuration has no public key');
-        subscription = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(publicKey)
-        });
-      }
-
-      /*  The server sync is intentionally gone.
-       *
-       *  /api/push/subscribe answers 503 because the PUSH_SUBS KV namespace is out
-       *  of its daily write quota, so this POST could never succeed — it only cost
-       *  a failed request and a console error on every page load. The browser-level
-       *  subscription above is still created and returned, so nothing else changes;
-       *  we simply stop telling a store that cannot accept the write.
-       *
-       *  To turn server-side push back on: restore the POST to /api/push/subscribe
-       *  here once the KV namespace has write headroom (or move the store off KV). */
-      return subscription;
-    } catch (err) {
-      console.warn('[MovieZone] Push subscription failed:', err);
-      return null;
+  async function subscribeToPush() {
+    if (!('serviceWorker' in navigator) || !window.PushManager || !window.Notification ||
+        Notification.permission === 'denied') return null;
+    if (Notification.permission !== 'granted' && await Notification.requestPermission() !== 'granted') return null;
+    const reg = await bounded(navigator.serviceWorker.ready);
+    let subscription = await bounded(reg.pushManager.getSubscription());
+    if (!subscription) {
+      const { publicKey } = await pushApi('/api/push/vapid-key');
+      if (!publicKey) return null;
+      subscription = await bounded(reg.pushManager.subscribe({
+        userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(publicKey)
+      }), 12000);
     }
+    // Register only on explicit saves. Both backends require an active endpoint.
+    await pushApi('/api/push/subscribe', subscription);
+    return subscription;
   }
 
   function urlBase64ToUint8Array(base64String) {
@@ -174,199 +168,125 @@
     return arr;
   }
 
-  async function saveNotifyMovie(subscription, movie, confirm) {
-    const response = await fetch('/api/notify-movies', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        endpoint: subscription.endpoint,
-        movieId: movie.id,
-        title: movie.title,
-        releaseDate: movie.releaseDate,
-        url: '/#upcoming',
-        confirm
-      })
-    });
-    const result = servedSpaShell(response)
-      ? {}
-      : await response.json().catch(() => ({}));
-    if (!response.ok || servedSpaShell(response)) {
-      /*  Without the content-type check a missing endpoint answers 200 with
-       *  index.html and this reads as a successful save, so the movie would be
-       *  reported as scheduled when nothing was stored. */
-      throw new Error(result.error
-        || ('Could not save movie notification (' + response.status + ')'));
-    }
-    return result;
-  }
-
-  async function syncLocalNotifyMovies(subscription) {
-    const movies = getNotifyList().filter(movie => movie.releaseDate);
-    await Promise.allSettled(movies.map(movie => saveNotifyMovie(subscription, movie, false)));
-    try { localStorage.setItem('mz_notify_migrated_v1', '1'); } catch (e) { /* retried next visit */ }
-  }
-
-  async function loadServerNotifyMovies(subscription) {
-    const response = await fetch('/api/notify-movies/list', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ endpoint: subscription.endpoint })
-    });
-    /*  A 200 carrying index.html would make response.json() throw here, and this
-     *  runs from a bare setTimeout — an unhandled rejection that silently stops
-     *  the rest of the sync. Treated as "nothing to load" instead. */
-    if (!response.ok || servedSpaShell(response)) return false;
-    const { movies = [] } = await response.json().catch(() => ({ movies: [] }));
-    localStorage.setItem(NOTIFY_KEY, JSON.stringify(movies.map(movie => ({
-      id: movie.movieId,
-      title: movie.title,
-      releaseDate: movie.releaseDate,
-      addedAt: movie.createdAt ? new Date(movie.createdAt).getTime() : Date.now()
-    }))));
-    return true;
-  }
-
-  /*  How often this browser re-reads its reminder list from the server.
-   *
-   *  It used to be EVERY page view of every visitor who had granted notification
-   *  permission: one Worker invocation, one KV list() and one KV read per saved
-   *  movie, just to rewrite a list this same browser already holds - it is the
-   *  browser that adds and removes entries. On the free plan KV list() is capped
-   *  at 1,000 operations a day, account-wide. Twice a day is plenty to pick up a
-   *  reminder the server delivered (and deleted) in between. */
-  const NOTIFY_SYNC_KEY = 'mz_notify_synced_at';
-  const NOTIFY_SYNC_EVERY_MS = 12 * 60 * 60 * 1000;
-
-  // Keep both the device subscription and movie choices synchronized.
-  if ('Notification' in window && Notification.permission === 'granted' && 'serviceWorker' in navigator) {
-    setTimeout(async () => {
-      const subscription = await subscribeToPush();
-      if (!subscription) return;
-      if (!localStorage.getItem('mz_notify_migrated_v1')) {
-        await syncLocalNotifyMovies(subscription);
-      }
-      let lastSync = 0;
-      try { lastSync = Number(localStorage.getItem(NOTIFY_SYNC_KEY) || 0); } catch (e) { lastSync = 0; }
-      if (Date.now() - lastSync < NOTIFY_SYNC_EVERY_MS) return;
-      if (await loadServerNotifyMovies(subscription)) {
-        try { localStorage.setItem(NOTIFY_SYNC_KEY, String(Date.now())); } catch (e) {}
-      }
-    }, 1500);
-  }
-
-  window.getNotifyList = function() {
-    try { return JSON.parse(localStorage.getItem(NOTIFY_KEY)) || []; }
-    catch { return []; }
+  const pending = new Set();
+  const feedback = text => {
+    if (typeof showToast === 'function') showToast(text);
+    const status = document.querySelector('#mz-discovery .md-feedback');
+    if (status) status.textContent = text;
   };
-
-  window.toggleNotifyMe = async function(movieId, movieTitle, releaseDate) {
-    const list = getNotifyList();
-    const idx = list.findIndex(movie => movie.id === movieId);
-
+  window.getNotifyList = function() {
     try {
-      if (idx > -1) {
-        const reg = await navigator.serviceWorker.ready;
-        const subscription = await reg.pushManager.getSubscription();
-        if (subscription) {
-          const response = await fetch('/api/notify-movies/remove', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ endpoint: subscription.endpoint, movieId })
-          });
-          if (!response.ok) {
-            const error = await response.json().catch(() => ({}));
-            throw new Error(error.error || 'Could not remove notification');
-          }
-        }
+      const rows = JSON.parse(localStorage.getItem(NOTIFY_KEY));
+      return Array.isArray(rows) ? rows.filter(m => m && Number.isInteger(m.id)) : [];
+    } catch { return []; }
+  };
+  window.isNotifySet = id => getNotifyList().some(m => m.id === id);
 
-        list.splice(idx, 1);
-        localStorage.setItem(NOTIFY_KEY, JSON.stringify(list));
-        if (typeof showToast === 'function') showToast('Notification removed for ' + movieTitle);
+  function refreshReminders() {
+    const saved = new Map(getNotifyList().map(m => [m.id, m]));
+    document.querySelectorAll('.notify-me-btn[data-movie-id], .md-event [data-movie-id]').forEach(btn => {
+      const id = Number(btn.dataset.movieId);
+      const movie = saved.get(id);
+      const busy = pending.has(id);
+      const label = btn.querySelector('span');
+      btn.disabled = busy;
+      btn.classList.toggle('notified', !!movie);
+      btn.setAttribute('aria-pressed', String(!!movie));
+      const title = btn.dataset.title || movie?.title || '';
+      btn.setAttribute('aria-label', (movie ? 'Remove reminder for ' : 'Notify me about ') + title);
+      if (label) label.textContent = busy ? (movie ? 'Removing…' : 'Saving…') :
+        !movie ? 'Notify Me' : movie.local ? 'On device' : 'Reminder set';
+    });
+    window.dispatchEvent(new Event('mz:reminders'));
+  }
+
+  function updateMovie(id, movie) {
+    // Re-read after every await so concurrent clicks on different films survive.
+    const list = getNotifyList().filter(m => m.id !== id);
+    if (movie) list.push(movie);
+    localStorage.setItem(NOTIFY_KEY, JSON.stringify(list));
+  }
+
+  window.refreshNotifyButtons = refreshReminders;
+
+  window.toggleNotifyMe = async function(id, title, releaseDate) {
+    if (pending.has(id)) return isNotifySet(id);
+    const current = getNotifyList().find(m => m.id === id);
+    pending.add(id);
+    refreshReminders();
+    try {
+      if (current) {
+        if (!current.local && navigator.serviceWorker && window.PushManager) {
+          const reg = await bounded(navigator.serviceWorker.ready);
+          const subscription = await bounded(reg.pushManager.getSubscription());
+          if (subscription) await pushApi('/api/notify-movies/remove', {endpoint: subscription.endpoint, movieId:id});
+        }
+        updateMovie(id, null);
+        feedback('Reminder removed for ' + title);
         return false;
       }
-
-      if (!releaseDate) throw new Error('Release date is unavailable for this movie');
-      const subscription = await requestNotificationPermission();
-      if (!subscription) throw new Error('Notification permission or push subscription is unavailable');
-
-      const movie = { id: movieId, title: movieTitle, releaseDate, addedAt: Date.now() };
-      
-      // TV local-only mode: save locally without server push
-      if (subscription === 'local-only') {
-        list.push(movie);
-        localStorage.setItem(NOTIFY_KEY, JSON.stringify(list));
-        if (typeof showToast === 'function') showToast('🔔 Reminder saved for ' + movieTitle + '! You\'ll see it on your next visit.');
-        return true;
+      if (!Number.isSafeInteger(id) || !title || !/^\d{4}-\d{2}-\d{2}$/.test(releaseDate)) {
+        feedback('This title needs a confirmed release date.');
+        return false;
       }
-
-      const result = await saveNotifyMovie(subscription, movie, true);
-      list.push(movie);
-      localStorage.setItem(NOTIFY_KEY, JSON.stringify(list));
-
-      if (typeof showToast === 'function') {
-        showToast(result.confirmationSent
-          ? 'Notification saved and confirmation sent for ' + movieTitle
-          : 'Notification saved for ' + movieTitle);
+      const movie = {id, title, releaseDate, addedAt:Date.now(), local:true};
+      try {
+        const subscription = await subscribeToPush();
+        if (subscription) {
+          const result = await pushApi('/api/notify-movies', {
+            endpoint:subscription.endpoint, movieId:id, title, releaseDate, url:'/#upcoming', confirm:true
+          });
+          movie.local = result.saved !== true;
+        }
+      } catch (_) { /* Permission or server unavailable. Offer an in-app reminder. */ }
+      try { updateMovie(id, movie); }
+      catch (_) {
+        feedback(movie.local ? 'Could not save. Allow site storage to use reminders.' :
+          'Push scheduled. Site storage is unavailable on this device.');
+        return !movie.local;
       }
+      feedback(movie.local ? 'Saved on this device. Open MovieZone on or after release day for your reminder.' :
+        'Push reminder set for ' + title + ' · ' + releaseDate);
       return true;
-    } catch (err) {
-      // Already shown to the user as a toast; permission denied / push not
-      // configured are expected outcomes, not app errors for the RUM feed.
-      console.warn('[MovieZone] Notify Me failed:', err && err.message);
-      if (typeof showToast === 'function') showToast(err.message || 'Could not save notification');
-      return idx > -1;
+    } catch (_) {
+      feedback('Could not remove this reminder. Please retry.');
+      return !!current;
+    } finally {
+      pending.delete(id);
+      refreshReminders();
     }
   };
 
-  window.isNotifySet = function(movieId) {
-    return getNotifyList().some(movie => movie.id === movieId);
+  window.handleNotifyMe = btn => {
+    if (!btn.disabled) return toggleNotifyMe(Number(btn.dataset.movieId), btn.dataset.title, btn.dataset.release);
   };
+  window.addEventListener('storage', e => {
+    if (!e.key || e.key === NOTIFY_KEY) refreshReminders();
+  });
 
-  async function requestNotificationPermission() {
-    if (!('Notification' in window) || !('PushManager' in window)) {
-      // TV fallback: Push not supported, use local-only notify (reminder on next visit)
-      if (isMzTV()) {
-        console.log('[MovieZone] TV mode: using local-only notifications');
-        return 'local-only';
-      }
-      if (typeof showToast === 'function') showToast('Notifications are not supported in this browser');
-      return null;
+  // Reconcile previously scheduled push reminders without losing local entries.
+  async function syncReminders() {
+    const syncKey = 'mz_notify_synced_at';
+    const before = localStorage.getItem(NOTIFY_KEY);
+    if (Date.now()-Number(localStorage.getItem(syncKey)) < 12 * 60 * 60 * 1000) return;
+    const reg = await bounded(navigator.serviceWorker.ready);
+    const subscription = await bounded(reg.pushManager.getSubscription());
+    if (!subscription) return;
+    const {movies} = await pushApi('/api/notify-movies/list', {endpoint:subscription.endpoint});
+    if (!Array.isArray(movies) || pending.size || before !== localStorage.getItem(NOTIFY_KEY)) return;
+    const merged = new Map(movies.map(m => [m.movieId, {id:m.movieId,title:m.title,
+      releaseDate:m.releaseDate,local:false,addedAt:Date.parse(m.createdAt)}]));
+    for (const m of getNotifyList()) {
+      // Older TV reminders had no mode flag and were never registered on the server.
+      if (merged.has(m.id)) continue;
+      if (m.local === undefined) merged.set(m.id, {...m,local:true});
+      else if (m.local || Date.now()-m.addedAt < 60000) merged.set(m.id, m);
     }
-    if (Notification.permission === 'denied') {
-      if (typeof showToast === 'function') showToast('Please enable notifications in browser settings');
-      return null;
-    }
-    if (Notification.permission !== 'granted') {
-      const result = await Notification.requestPermission();
-      if (result !== 'granted') return null;
-    }
-    return subscribeToPush();
+    localStorage.setItem(NOTIFY_KEY, JSON.stringify([...merged.values()]));
+    localStorage.setItem(syncKey, String(Date.now()));
+    refreshReminders();
   }
-
-  // Release notifications are sent by the server, so they work while the website is closed.
+  if (window.Notification?.permission === 'granted' && navigator.serviceWorker) {
+    setTimeout(() => syncReminders().catch(() => {}), 1500);
+  }
 })();
-
-// Notify Me button click handler for upcoming cards
-window.handleNotifyMe = async function(btn) {
-  const movieId = parseInt(btn.dataset.movieId, 10);
-  const title = btn.dataset.title;
-  const releaseDate = btn.dataset.release;
-  const label = btn.querySelector('span');
-
-  if (typeof toggleNotifyMe !== 'function' || btn.disabled) return;
-  btn.disabled = true;
-  if (label) label.textContent = 'Saving...';
-
-  try {
-    const isNowSet = await toggleNotifyMe(movieId, title, releaseDate);
-    btn.classList.toggle('notified', isNowSet);
-    if (label) label.textContent = isNowSet ? 'Notified ✓' : 'Notify Me';
-  } finally {
-    btn.disabled = false;
-  }
-};
-
-
-
-
-// === CINEMATIC UNIVERSES (per-franchise pages, opened from the homepage rail) ===

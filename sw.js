@@ -290,7 +290,7 @@
 // v199: update playback server names.
 // v200: MultiLang HD label and Hindi Dub 4K badge.
 // v201: reorder playback server buttons.
-const CACHE_NAME = 'moviezone-v204';
+const CACHE_NAME = 'moviezone-v209';
 const RUNTIME_CACHE = 'moviezone-runtime-v180';
 const RUNTIME_CACHE_MAX_ENTRIES = 128;
 
@@ -468,7 +468,7 @@ const STATIC_ASSETS = [
   '/moviezone.min.css?v=9.37',
   '/tv-mode.min.js?v=2.0',
   '/search-engine.min.js?v=2.1',
-  '/moviezone.min.js?v=18.19',
+  '/moviezone.min.js?v=18.21',
   '/tv-perf.min.js?v=1',
   '/manifest.json',
   '/icon-192.png?v=3',
@@ -520,8 +520,10 @@ const OPTIONAL_ASSETS = [
   // offline so the install popup works, but it must not be able to fail a
   // service-worker install the way a core-shell entry can.
   '/pwa-install.min.js?v=1.9',
-  '/mz-pwa.min.js?v=1',
+  '/mz-pwa.min.js?v=2',
   '/collections-hub.min.js?v=1',
+  '/discovery.js?v=5',
+  '/discovery.css?v=5',
   '/fonts/outfit-latin-ext-var.woff2',
   '/fonts/bebas-neue-latin-ext-400.woff2',
   '/fonts/playfair-display-latin-700.woff2',

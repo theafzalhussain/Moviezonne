@@ -1,7 +1,7 @@
 {
   "moviezone.min.js": {
-    "version": "18.19",
-    "sha256": "e7e2fb06209071dc"
+    "version": "18.21",
+    "sha256": "ba20804b922a9f57"
   },
   "moviezone.min.css": {
     "version": "9.37",
@@ -56,8 +56,16 @@
     "sha256": "2e9e93715df730e5"
   },
   "mz-pwa.min.js": {
-    "version": "1",
-    "sha256": "686f7a3ca68a6d01"
+    "version": "2",
+    "sha256": "535d6789111224ea"
+  },
+  "discovery.js": {
+    "version": "5",
+    "sha256": "781ff461149c4491"
+  },
+  "discovery.css": {
+    "version": "5",
+    "sha256": "f8a2ec2eb6c92618"
   },
   "collections-hub.min.js": {
     "version": "1",

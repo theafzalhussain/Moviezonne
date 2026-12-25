@@ -2218,7 +2218,7 @@ function _mzSendBatchOnce(cold) {
   return started;
 }
 
-async function tmdb(endpoint, params) {
+async function tmdb(endpoint, params, refresh = false) {
   params = params || {};
 
   /*  Fail fast on ids that cannot exist. Returns the same empty shape a 404
@@ -2234,7 +2234,7 @@ async function tmdb(endpoint, params) {
   const urlStr = _mzTmdbUrl(endpoint, params);
 
   
-  if (tmdbCache.has(urlStr)) return tmdbCache.get(urlStr); // Memory cache (instant)
+  if (!refresh && tmdbCache.has(urlStr)) return tmdbCache.get(urlStr); // Memory cache (instant)
 
   // Already confirmed missing this session — do not ask again. Hovering the same
   // dead card repeatedly used to fire a request every time.
@@ -2245,7 +2245,9 @@ async function tmdb(endpoint, params) {
   // Guarded: storage can THROW (blocked cookies, some in-app browsers), and an
   // unguarded read here turned every tmdb() call into a rejected promise.
   let localDataStr = null;
-  try { localDataStr = localStorage.getItem(cacheKey); } catch (e) { localDataStr = null; }
+  if (!refresh) {
+    try { localDataStr = localStorage.getItem(cacheKey); } catch (e) { localDataStr = null; }
+  }
   let cachedData = null;
   let isFresh = false;
 
@@ -4140,16 +4142,24 @@ function latestAnimeWindowQuery(page) {
  */
 const UPCOMING_WINDOW_MONTHS = 3;
 
-/** The release window: yesterday (so a title releasing today is never missed to
- *  a timezone) through three months out. Kept short on purpose — a wider window
- *  lets far-future blockbusters win the popularity sort and crowd genuine
- *  next-few-weeks releases out of page one. */
+// TMDB supplies calendar dates, not instants. Compare date-only values in
+// whole days so local offsets and daylight saving never change the count.
+function upcomingToday(now = new Date()) {
+  return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())).toISOString().slice(0,10);
+}
+
+function releaseDays(iso, today = upcomingToday()) {
+  if (typeof iso !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(iso)) return null;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0,10) !== iso) return null;
+  return (ms - Date.parse(today)) / 86400000;
+}
+
 function upcomingWindowDates() {
-  const from = new Date();
-  from.setDate(from.getDate() - 1);
-  const gte = from.toISOString().split('T')[0];
-  from.setMonth(from.getMonth() + UPCOMING_WINDOW_MONTHS);
-  return { gte: gte, lte: from.toISOString().split('T')[0] };
+  const day = new Date(upcomingToday());
+  const end = Date.UTC(day.getUTCFullYear(), day.getUTCMonth()+UPCOMING_WINDOW_MONTHS+1, 0);
+  day.setUTCDate(day.getUTCDate()+1);
+  return {gte:day.toISOString().slice(0,10), lte:new Date(end).toISOString().slice(0,10)};
 }
 
 function upcomingQuery(page, extra) {
@@ -4158,6 +4168,7 @@ function upcomingQuery(page, extra) {
     language: 'en-US',
     page: String(page),
     sort_by: 'popularity.desc',
+    include_adult: 'false',
     'primary_release_date.gte': w.gte,
     'primary_release_date.lte': w.lte
   }, extra || {});
@@ -4187,85 +4198,18 @@ function upcomingPagePlan(pageNum) {
   return plan;
 }
 
-/*  ── INDUSTRY INTERLEAVE ──
- *  Upcoming is ordered by release date, which is the only order that makes
- *  sense for it. But date order alone does not fix the section: Hollywood
- *  releases something almost every Friday, so the twelve cards shown before
- *  "load more" could still be twelve Hollywood titles while the first Bollywood
- *  or anime release sits three weeks out, off screen.
- *
- *  So the merge stays chronological but caps how many titles one industry may
- *  place back-to-back. Every industry present in the pool reaches the first
- *  screen, and nothing is reordered by more than a few positions.
- */
-const UPCOMING_MAX_RUN = 3;
-
-const UPCOMING_INDUSTRY_BY_LANG = {
-  en: 'hollywood', hi: 'bollywood', te: 'tollywood', ta: 'tamil',
-  ml: 'malayalam', kn: 'kannada', mr: 'marathi', bn: 'bengali',
-  pa: 'punjabi', gu: 'gujarati', ko: 'korean', zh: 'chinese', cn: 'chinese'
-};
-
-function upcomingIndustryOf(movie) {
-  const lang = (movie && movie.original_language) || 'en';
-  // Japanese animation is the Anime category; live-action Japanese is not.
-  if (lang === 'ja') {
-    return (movie.genre_ids || []).indexOf(16) !== -1 ? 'anime' : 'japanese';
+// Mix languages within the same date without advancing a later release.
+function orderUpcoming(rows) {
+  const counts = new Map();
+  const ranks = new Map();
+  for (const m of rows) {
+    const k = m.release_date + m.original_language;
+    const n = counts.get(k) || 0;
+    counts.set(k,n+1);
+    ranks.set(m,n);
   }
-  return UPCOMING_INDUSTRY_BY_LANG[lang] || 'world';
-}
-
-/** Chronological merge with a per-industry run cap. `list` must already be
- *  sorted by release date ascending. */
-function interleaveUpcomingByIndustry(list) {
-  if (!Array.isArray(list) || list.length < 3) return Array.isArray(list) ? list.slice() : [];
-
-  const buckets = new Map();
-  const order = [];                       // first-seen industry order, so the merge is deterministic
-  for (const movie of list) {
-    const key = upcomingIndustryOf(movie);
-    if (!buckets.has(key)) { buckets.set(key, []); order.push(key); }
-    buckets.get(key).push(movie);
-  }
-  if (order.length < 2) return list.slice();
-
-  const out = [];
-  let remaining = list.length;
-  let lastKey = null;
-  let run = 0;
-  const picked = new Map();               // industry → how many it has placed so far
-  order.forEach(k => picked.set(k, 0));
-
-  while (remaining > 0) {
-    let pickKey = null;
-    let pickDate = null;
-    for (const key of order) {
-      const queue = buckets.get(key);
-      if (!queue.length) continue;
-      if (key === lastKey && run >= UPCOMING_MAX_RUN) continue;   // run cap
-      const date = queue[0].release_date || '9999-12-31';
-      if (pickDate === null || date < pickDate) { pickDate = date; pickKey = key; continue; }
-      /*  Same-day tie-break: whoever has placed fewer cards so far wins. Without
-       *  this, a day with eight releases is handed to whichever industry happens
-       *  to sit earliest in `order`, and on a busy Friday that alone can fill the
-       *  first screen — which is the problem this function exists to solve. */
-      if (date === pickDate && picked.get(key) < picked.get(pickKey)) pickKey = key;
-    }
-    if (pickKey === null) {
-      // Everything left belongs to the industry that just hit its run cap —
-      // release the cap rather than dropping the tail. remaining > 0 guarantees
-      // some bucket is non-empty, so this cannot spin.
-      lastKey = null;
-      run = 0;
-      continue;
-    }
-    out.push(buckets.get(pickKey).shift());
-    picked.set(pickKey, picked.get(pickKey) + 1);
-    remaining--;
-    run = (pickKey === lastKey) ? run + 1 : 1;
-    lastKey = pickKey;
-  }
-  return out;
+  return rows.sort((a,b) => a.release_date.localeCompare(b.release_date) ||
+    ranks.get(a)-ranks.get(b) || b.popularity-a.popularity);
 }
 
 // -- CAROUSEL (PROFESSIONAL DISCOVERY ALGORITHM)
@@ -11140,6 +11084,10 @@ function clearWatchlist() {
   }
 }
 
+function releaseLabel(iso, month='short') {
+  return new Date(iso).toLocaleDateString('en-IN',{timeZone:'UTC',day:'numeric',month,year:'numeric'});
+}
+
 async function loadUpcoming(isLoadMore = false) {
   const grid = document.getElementById('upcomingGrid');
   if (!grid || upcomingBusy || (!isLoadMore && upcomingRendered)) return;
@@ -11161,44 +11109,31 @@ async function loadUpcoming(isLoadMore = false) {
       }
       if (!movies.length) throw new Error('Upcoming titles unavailable');
       currentUpcomingPage = page;
-      const today = new Date().toISOString().slice(0, 10);
+      const {gte,lte} = upcomingWindowDates();
       const seen = new Set(allUpcoming.map(m => m.id));
-      const rows = movies.filter(m => {
-        if (!m || !m.poster_path || !m.release_date || m.release_date < today || seen.has(m.id)) return false;
+      const rows = movies.map(m=>window.mzReleaseRecord?.(m) || m).filter(m => {
+        if (!m || !Number.isSafeInteger(m.id) || m.id<=0 || m.adult || !m.poster_path ||
+            typeof m.title!=='string' || !m.title.trim() || isFeedBlocked(m) || seen.has(m.id) ||
+            releaseDays(m.release_date,gte)===null || m.release_date<gte || m.release_date>lte) return false;
         seen.add(m.id);
         return true;
       });
-      rows.sort((a, b) => a.release_date.localeCompare(b.release_date));
-      allUpcoming.push(...interleaveUpcomingByIndustry(rows));
+      allUpcoming.push(...orderUpcoming(rows));
     }
     if (!upcomingRendered) grid.innerHTML = '';
     const fragment = document.createDocumentFragment();
     const moviesToRender = allUpcoming.slice(upcomingRendered, upcomingRendered + UPCOMING_CHUNK);
-    const dateFormat = typeof Intl !== 'undefined' && Intl.DateTimeFormat
-      ? new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : null;
+    const today = upcomingToday();
     moviesToRender.forEach((m, i) => {
-      let dateStr = 'Coming Soon';
-      if (m.release_date) {
-        try { dateStr = dateFormat ? dateFormat.format(new Date(m.release_date)) : m.release_date; } catch(e){}
-      }
+      const daysLeft = releaseDays(m.release_date,today);
+      if (!(daysLeft>0)) return;
+      const dateStr = releaseLabel(m.release_date);
       const posterImg = m.backdrop_path ? (isMzTV() ? 'https://image.tmdb.org/t/p/w780' : 'https://image.tmdb.org/t/p/w500') + m.backdrop_path : IMG + m.poster_path;
       const genres = (m.genre_ids||[]).slice(0,2).map(id => GENRE_MAP[id]).filter(Boolean);
       
-      // Calculate countdown days
-      let countdownText = '';
-      if (m.release_date) {
-        const relDate = new Date(m.release_date);
-        const today = new Date();
-        today.setHours(0,0,0,0);
-        const daysLeft = Math.ceil((relDate - today) / (1000 * 60 * 60 * 24));
-        if (daysLeft === 0) countdownText = 'Releasing TODAY!';
-        else if (daysLeft === 1) countdownText = 'Tomorrow!';
-        else if (daysLeft <= 7) countdownText = daysLeft + ' days left';
-        else if (daysLeft <= 30) countdownText = Math.ceil(daysLeft / 7) + ' weeks left';
-        else countdownText = Math.ceil(daysLeft / 30) + ' months left';
-      }
-
+      const countdownText = daysLeft===1 ? 'Tomorrow' : daysLeft + ' days left';
       const card = document.createElement('div');
+      card.dataset.upcomingId = m.id;
       card.className = 'upcoming-card reveal-up';
       card.tabIndex = 0;
       // Leave compositing decisions to the browser once the reveal finishes.
@@ -11215,7 +11150,7 @@ async function loadUpcoming(isLoadMore = false) {
         '<div class="upcoming-info">' +
           '<div class="upcoming-title">'+escapeHTML(m.title||'')+'</div>' +
           '<div class="upcoming-meta">' +
-            '<div class="upcoming-lang-badge">'+(m.original_language||'en').toUpperCase()+'</div>' +
+            '<div class="upcoming-lang-badge">'+escapeHTML((m.original_language||'').toUpperCase())+'</div>' +
             genres.map(g => '<span class="upcoming-genre-tag">'+escapeHTML(g)+'</span>').join('') +
           '</div>' +
           '<p class="upcoming-desc">'+escapeHTML((m.overview||'').slice(0, 120))+(m.overview && m.overview.length > 120 ? '...' : '')+'</p>' +
@@ -11227,6 +11162,7 @@ async function loadUpcoming(isLoadMore = false) {
       if (!isMzTV()) scrollObserver.observe(card);
     });
     grid.appendChild(fragment);
+    window.refreshNotifyButtons?.();
     upcomingRendered += moviesToRender.length;
     if (!moviesToRender.length) _mzStopUpcomingScroll();
     if (!upcomingRendered) grid.innerHTML = '<div class="no-results">No upcoming titles right now.</div>';
@@ -11244,6 +11180,7 @@ let currentUpcomingMovie = null;
 let upcomingTrailerKey = null;
 
 let _udAbortController = null;
+const upcomingChecks = new Map();
 
 async function openUpcomingDetail(id, type, activationEvent) {
   if (!claimExplicitDetailActivation(activationEvent)) return;
@@ -11257,7 +11194,7 @@ async function openUpcomingDetail(id, type, activationEvent) {
     _udAbortController = null;
   }
   _udAbortController = new AbortController();
-  const currentRequestId = id; // Track which movie this request is for
+  const request = _udAbortController;
   
   // Open overlay instantly
   overlay.classList.add('open');
@@ -11266,7 +11203,10 @@ async function openUpcomingDetail(id, type, activationEvent) {
   }
   overlay.scrollTop = 0;
   
-  // Show loading state
+  currentUpcomingMovie = upcomingTrailerKey = null;
+  for (const key of ['udPoster','udBackdrop']) document.getElementById(key).removeAttribute('src');
+  for (const key of ['udCountdown','udTrailerBtn']) document.getElementById(key).style.display = 'none';
+  document.getElementById('udTrailerEmbed').textContent = '';
   document.getElementById('udTitle').textContent = 'Loading...';
   document.getElementById('udOverview').textContent = '';
   document.getElementById('udMeta').innerHTML = '<div class="player-spinner" style="width:24px;height:24px;border-width:2px;border-color:rgba(255,255,255,0.1);border-left-color:var(--gold);"></div>';
@@ -11278,11 +11218,14 @@ async function openUpcomingDetail(id, type, activationEvent) {
   document.getElementById('udCastSection').style.display = 'none';
   
   try {
-    // Fetch full movie details with videos, credits, and similar
-    const details = await tmdb('/' + mediaType + '/' + id, detailParams('videos,credits,similar'));
+    // Recheck an upcoming date on the first explicit tap, bypassing older
+    // catalogue snapshots. Reuse the response for repeat taps within 15 min.
+    const path = '/' + mediaType + '/' + id;
+    const refresh = Date.now() - (upcomingChecks.get(path) || 0) > 15 * 60 * 1000;
+    const details = await tmdb(path, detailParams('videos,credits'), refresh);
     
     // If another request was started while this one was loading, discard this result
-    if (_udAbortController && _udAbortController.signal.aborted) return;
+    if (request.signal.aborted) return;
     
     // TMDB has no record for this id. Closing silently reads as a dead tap, so
     // say one sentence and prune the entry that pointed at it. _mzMissing covers
@@ -11294,8 +11237,13 @@ async function openUpcomingDetail(id, type, activationEvent) {
       if (typeof showToast === 'function') showToast('This title is no longer available.');
       return;
     }
-    if (!details || !details.id) { closeUpcomingDetail(); return; }
+    if (!details || details.id!==Number(id) || details.adult) {
+      closeUpcomingDetail();
+      showToast('Could not verify this release. Please try again later.');
+      return;
+    }
     
+    upcomingChecks.set(path, Date.now());
     currentUpcomingMovie = details;
     
     // Backdrop
@@ -11326,10 +11274,11 @@ async function openUpcomingDetail(id, type, activationEvent) {
     
     // Meta info
     let metaHTML = '';
-    const releaseDate = details.release_date || details.first_air_date;
-    if (releaseDate) {
-      const relDate = new Date(releaseDate);
-      const dateFormatted = relDate.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });
+    const releaseDate = mediaType==='tv' ? details.first_air_date : details.release_date;
+    const daysLeft = releaseDays(releaseDate);
+    if (mediaType==='movie') window.mzUpdateRelease?.(details,daysLeft);
+    if (daysLeft!==null) {
+      const dateFormatted = releaseLabel(releaseDate,'long');
       metaHTML += '<span class="ud-meta-item ud-meta-date"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10z"/></svg> ' + dateFormatted + '</span>';
     }
     const runtime = details.runtime || (details.episode_run_time && details.episode_run_time[0]) || 0;
@@ -11359,38 +11308,8 @@ async function openUpcomingDetail(id, type, activationEvent) {
     // Overview
     document.getElementById('udOverview').textContent = details.overview || 'No overview available yet.';
     
-    // Countdown
-    const countdownEl = document.getElementById('udCountdown');
-    if (releaseDate) {
-      const relDate = new Date(releaseDate);
-      const today = new Date();
-      today.setHours(0,0,0,0);
-      const daysLeft = Math.ceil((relDate - today) / (1000 * 60 * 60 * 24));
-      
-      if (daysLeft > 0) {
-        const months = Math.floor(daysLeft / 30);
-        const weeks = Math.floor((daysLeft % 30) / 7);
-        const days = daysLeft % 7;
-        let countdownHTML = '<div class="ud-countdown-label">RELEASING IN</div><div class="ud-countdown-timer">';
-        if (months > 0) countdownHTML += '<div class="ud-countdown-unit"><span class="ud-countdown-num">' + months + '</span><span class="ud-countdown-txt">MONTHS</span></div>';
-        if (weeks > 0 || months > 0) countdownHTML += '<div class="ud-countdown-unit"><span class="ud-countdown-num">' + weeks + '</span><span class="ud-countdown-txt">WEEKS</span></div>';
-        countdownHTML += '<div class="ud-countdown-unit"><span class="ud-countdown-num">' + days + '</span><span class="ud-countdown-txt">DAYS</span></div>';
-        countdownHTML += '</div>';
-        countdownEl.innerHTML = countdownHTML;
-        countdownEl.style.display = 'flex';
-      } else if (daysLeft === 0) {
-        countdownEl.innerHTML = '<div class="ud-countdown-label" style="color:var(--gold)">🎬 RELEASING TODAY!</div>';
-        countdownEl.style.display = 'flex';
-      } else {
-        // Already released - hide countdown
-        countdownEl.innerHTML = '';
-        countdownEl.style.display = 'none';
-      }
-    } else {
-      countdownEl.innerHTML = '';
-      countdownEl.style.display = 'none';
-    }
-    
+    renderReleaseCountdown(daysLeft);
+
     // Trailer
     upcomingTrailerKey = null;
     if (details.videos && details.videos.results) {
@@ -11450,11 +11369,19 @@ async function openUpcomingDetail(id, type, activationEvent) {
   } catch (err) {
     // If aborted due to new request, don't show error
     if (err && err.name === 'AbortError') return;
-    if (_udAbortController && _udAbortController.signal.aborted) return;
+    if (request.signal.aborted) return;
     console.error('Upcoming Detail Error:', err);
     const udTitle = document.getElementById('udTitle');
     if (udTitle) udTitle.textContent = 'Error loading movie details';
   }
+}
+
+function renderReleaseCountdown(days) {
+  const box = document.getElementById('udCountdown');
+  box.style.display = days!==null && days<0 ? 'none' : 'flex';
+  box.innerHTML = days>0 ?
+    '<div class="ud-countdown-label">RELEASING IN</div><div class="ud-countdown-timer"><div class="ud-countdown-unit"><span class="ud-countdown-num">'+days+'</span><span class="ud-countdown-txt">'+(days===1?'DAY':'DAYS')+'</span></div></div>' :
+    '<div class="ud-countdown-label">'+(days===0?'RELEASING TODAY':'DATE TO BE ANNOUNCED')+'</div>';
 }
 
 function closeUpcomingDetail() {
@@ -13281,6 +13208,7 @@ init();
     return {
       id: src.id,
       key: entryKey(src, season, episode),
+      genre_ids: src.genre_ids || prior?.genre_ids || [],
       title: src.title || src.name || (prior && prior.title) || '',
       backdrop: src.backdrop || src.backdrop_path || (prior && prior.backdrop) || '',
       poster: src.poster || src.poster_path || (prior && prior.poster) || '',
@@ -13417,6 +13345,7 @@ init();
 
     session = {
       id: movie.id,
+      genre_ids: movie.genre_ids || movie.genres?.map(g => g.id) || prior?.genre_ids || [],
       title: movie.title || movie.name || (prior && prior.title) || '',
       backdrop: movie.backdrop_path || (prior && prior.backdrop) || '',
       poster: movie.poster_path || (prior && prior.poster) || '',
