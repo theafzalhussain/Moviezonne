@@ -2,19 +2,23 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="origin">
-<meta name="theme-color" content="#090911">
+<meta name="theme-color" content="#07070d">
 <title>Watch Party · MovieZone</title>
 <link rel="icon" href="/moviezone-logo.webp?v=3">
-<link rel="stylesheet" href="/party.css?v=3">
+<link rel="preload" href="/fonts/outfit-latin-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preconnect" href="https://image.tmdb.org" crossorigin>
+<link rel="preconnect" href="https://embed.vidrift.net">
+<link rel="stylesheet" href="/party.css?v=8">
 <script defer src="/socket.io.min.js?v=4.8.4"></script>
-<script defer src="/party-sync.js?v=2"></script>
-<script defer src="/party.js?v=3"></script>
+<script defer src="/party-sync.js?v=4"></script>
+<script defer src="/party-bridge/media.js?v=1"></script>
+<script defer src="/party.js?v=7"></script>
 </head>
 <body>
-<header>
+<header class="top">
   <a class="brand" href="/"><img src="/moviezone-logo.webp?v=3" width="36" height="32" alt="">MovieZone</a>
   <span id="connection" role="status">Watch Party</span>
 </header>
@@ -26,10 +30,39 @@
     <p class="eyebrow">MovieZone · Watch Party</p>
     <h1 id="headline">Join a watch party</h1>
     <p id="intro">Enter a room code or paste an invitation from a friend.</p>
+    <ul class="perks" aria-label="Included">
+      <li><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4"/></svg>Synced playback</li>
+      <li><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>Live chat</li>
+      <li><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7m2 2.5a6 6 0 0 1 3.5 6"/></svg>Up to 12 seats</li>
+      <li><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>Private rooms</li>
+    </ul>
+    <div id="modes" role="group" aria-label="Watch Party options">
+      <button id="hostMode" type="button">Create room</button>
+      <button id="joinMode" type="button">Join room</button>
+    </div>
     <form id="setup">
       <label>Your display name<input id="name" maxlength="22" placeholder="Choose a nickname" autocomplete="nickname"></label>
       <label id="joinFields">Room code or invite link<input id="code" placeholder="ABCDE-FGHJK" autocomplete="off" maxlength="512" spellcheck="false" autocapitalize="characters"></label>
       <div id="createFields" hidden>
+        <div id="picked" hidden>
+          <img id="pickedPoster" alt="" width="46" height="69" hidden>
+          <div><strong id="pickedTitle"></strong><small id="pickedMeta"></small></div>
+          <button type="button" id="pickedChange">Change</button>
+        </div>
+        <div id="pickerFields" hidden>
+          <label id="searchWrap">Movie or series
+            <span class="search">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              <input type="search" id="titleSearch" placeholder="Search by title" maxlength="100" autocomplete="off" aria-controls="matches">
+            </span>
+          </label>
+          <div id="searchNote" role="status"></div>
+          <div id="matches" role="listbox" aria-label="Search results"></div>
+          <div id="episodeFields" class="fields" hidden>
+            <label>Season<input type="number" id="partySeason" min="1" max="9999" value="1" inputmode="numeric"></label>
+            <label>Episode<input type="number" id="partyEpisode" min="1" max="99999" value="1" inputmode="numeric"></label>
+          </div>
+        </div>
         <div class="fields">
           <label>Room name<input id="roomName" maxlength="36" placeholder="Movie night"></label>
           <label>Seats<select id="capacity"><option>2</option><option>4</option><option>6</option><option>8</option><option selected>12</option></select></label>
@@ -43,14 +76,16 @@
       <p id="error" role="alert" hidden></p>
       <button class="gold" id="start" type="submit">Join room</button>
     </form>
-    <button id="switch" type="button" hidden>Join with a code instead</button>
     <a id="home" href="/">Browse MovieZone</a>
   </section>
+
   <section id="room" hidden>
     <div class="row headline">
+      <img id="poster" alt="" width="64" height="96" hidden>
       <div class="heading">
         <p class="eyebrow" id="role"></p>
         <h1 id="title"></h1>
+        <p id="meta"></p>
       </div>
       <div class="actions">
         <button id="copyCode" title="Copy room code"><small>Room code</small><b id="roomCode"></b></button>
@@ -60,57 +95,99 @@
     </div>
     <div class="sharebox" hidden id="sharebox">
       <input id="link" aria-label="Private invitation" readonly>
-      <a id="whatsapp" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+      <a id="whatsapp" target="_blank" rel="noopener noreferrer"><img src="/whatsapp-share.svg?v=1" width="32" height="32" alt="">WhatsApp</a>
       <a id="mail">Email</a>
     </div>
     <p id="notice" role="status" hidden></p>
+
     <div class="layout">
       <div class="viewing">
-        <div id="screen"></div>
-        <div class="bar">
-          <div class="info"><strong id="people"></strong><span id="status" role="status"></span></div>
-          <button id="resync" hidden>Sync now</button>
-          <button id="ready" aria-pressed="false">I'm ready</button>
-          <button id="leave">Leave</button>
+        <div class="stage">
+          <div id="screen"></div>
+          <div id="floaters" aria-hidden="true"></div>
         </div>
-        <section class="sources" aria-labelledby="sourceTitle">
-          <div class="sourceHead">
-            <h2 id="sourceTitle">Playback servers</h2>
-            <button id="follow" hidden>Use host server</button>
+        <div class="bar">
+          <div id="avatars" aria-hidden="true"></div>
+          <div class="info"><strong id="people"></strong><span id="status" role="status"></span></div>
+          <span id="syncPill" data-kind="busy">Connecting</span>
+          <div class="controls">
+            <button id="ready" aria-pressed="false">I'm ready</button>
+            <button id="theater" type="button" aria-pressed="false" title="Theater mode (T)">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M7 9.5v5m10-5v5"/></svg><span class="sr">Theater mode</span></button>
+            <button id="leave">Leave</button>
           </div>
-          <div id="sources" role="group" aria-label="Playback servers"></div>
-          <p id="sourceNote" aria-live="polite"></p>
-        </section>
+        </div>
       </div>
+
       <aside>
         <div class="room-heading"><strong id="roomTitle"></strong><span id="privacy"></span></div>
-        <div id="members" aria-label="People in room"></div>
-        <details id="admin" hidden>
-          <summary>Host settings</summary>
-          <label><input id="locked" type="checkbox"> Lock room to new guests</label>
-          <label><input id="allowChat" type="checkbox"> Enable room chat</label>
-          <label>Theme<select id="style"><option value="gold">Gold</option><option value="violet">Violet</option><option value="mint">Mint</option></select></label>
-        </details>
-        <div class="chatTitle">Room chat <span id="readyCount"></span></div>
-        <div id="messages" role="log" aria-label="Room chat" aria-live="polite"></div>
-        <div id="reactions" aria-label="Quick reactions"></div>
-        <form id="compose">
-          <input id="message" placeholder="Say something…" maxlength="180" aria-label="Message" autocomplete="off" required>
-          <button class="gold" aria-label="Send message"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M4 4l17 8-17 8 3-8zM7 12h13"/></svg></button>
-        </form>
+        <div class="tabs" role="tablist" aria-label="Room panels">
+          <button role="tab" id="chatTab" aria-selected="true" aria-controls="chatPanel">Chat<span class="badge" id="unread" hidden></span></button>
+          <button role="tab" id="peopleTab" aria-selected="false" aria-controls="peoplePanel" tabindex="-1">People<span class="count" id="peopleCount"></span></button>
+        </div>
+
+        <div id="chatPanel" role="tabpanel" aria-labelledby="chatTab">
+          <div class="log">
+            <div id="messages" role="log" aria-label="Room chat" aria-live="polite"></div>
+            <button id="jump" type="button" hidden>New messages ↓</button>
+          </div>
+          <div id="reactions" aria-label="Quick reactions"></div>
+          <div id="typing" role="status" aria-atomic="true">
+            <span id="typingText"></span><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          </div>
+          <div id="emojiPanel" hidden aria-label="Emoji"></div>
+          <form id="compose">
+            <button type="button" id="emojiBtn" aria-label="Insert emoji" aria-expanded="false" aria-controls="emojiPanel">
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 14.5a4.5 4.5 0 0 0 8 0M9 9.5h.01M15 9.5h.01"/></svg></button>
+            <input id="message" placeholder="Say something…" maxlength="180" aria-label="Message" autocomplete="off" enterkeyhint="send" required>
+            <span id="counter" aria-live="polite"></span>
+            <button class="gold" id="send" aria-label="Send message"><svg width="20" height="20" viewBox="0 0 24 24"><path d="M4 4l17 8-17 8 3-8zM7 12h13"/></svg></button>
+          </form>
+        </div>
+
+        <div id="peoplePanel" role="tabpanel" aria-labelledby="peopleTab" hidden>
+          <div class="peopleHead"><span id="readyCount"></span></div>
+          <div class="meter" aria-hidden="true"><i id="readyMeter"></i></div>
+          <div id="members" aria-label="People in room"></div>
+          <details id="admin" hidden open>
+            <summary>Host settings</summary>
+            <label class="switch"><input id="locked" type="checkbox"><span>Lock room to new guests</span></label>
+            <label class="switch"><input id="allowChat" type="checkbox"><span>Enable room chat</span></label>
+            <label class="pick">Theme<select id="style"><option value="gold">Gold</option><option value="violet">Violet</option><option value="mint">Mint</option></select></label>
+          </details>
+        </div>
       </aside>
+
+      <section class="sources" aria-labelledby="sourceTitle">
+        <div class="sourceHead">
+          <h2 id="sourceTitle">Playback servers</h2>
+          <button id="follow" hidden>Use host server</button>
+        </div>
+        <div id="sources" role="group" aria-label="Playback servers"></div>
+        <p id="sourceNote" aria-live="polite"></p>
+        <details class="options">
+          <summary>Playback options</summary>
+          <p>OmniPlay and matching local videos follow the host automatically. The other five servers use the MovieZone desktop helper when a compatible video is available. If a player cannot sync, MovieZone switches to OmniPlay and shows the change. If playback is blocked, press play inside the player. Both viewers need access to the same title.</p>
+          <p>You can also choose the same video on each device. Files stay on your device.</p>
+          <div class="row">
+            <button id="file">Choose local video</button>
+            <input id="picker" type="file" accept="video/*" hidden>
+            <button id="embed" hidden>Return to room player</button>
+          </div>
+        </details>
+      </section>
     </div>
-    <details>
-      <summary>Playback options</summary>
-      <p>OmniPlay syncs play, pause and seeking. Manual servers use separate playback controls on each device. If playback is blocked, press play inside the player. Both viewers need access to the same title.</p>
-      <p>You can also choose the same video on each device. Files stay on your device.</p>
-      <div class="row">
-        <button id="file">Choose local video</button>
-        <input id="picker" type="file" accept="video/*" hidden>
-        <button id="embed" hidden>Return to room player</button>
-      </div>
-    </details>
   </section>
 </main>
+
+<dialog id="ask">
+  <form method="dialog">
+    <p id="askText"></p>
+    <div class="row">
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button value="ok" id="askOk" class="danger">Confirm</button>
+    </div>
+  </form>
+</dialog>
 </body>
 </html>

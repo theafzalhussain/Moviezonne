@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "MovieZone Watch Party Controls",
+  "description": "Let the MovieZone room control a video in a supported embedded player.",
+  "version": "1.1.0",
+  "content_scripts": [{
+    "matches": [
+      "https://player.vidzee.wtf/embed/*",
+      "https://www.viduki.net/2/*",
+      "https://ollyembed.pages.dev/movie/*",
+      "https://ollyembed.pages.dev/tv/*",
+      "https://vidnest.fun/*",
+      "https://screenscape.me/embed*",
+      "https://vidstuck.cc/embed/*"
+    ],
+    "all_frames": true,
+    "js": ["media.js", "controls.js"]
+  }]
+}

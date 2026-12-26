@@ -265,3 +265,96 @@ test('Only the host switches the room player and late joins get the selected sou
   assert.equal((await back).state.source,'omni');
   host.sendParty({op:'leave'});
 });
+
+test('host clock, bounded latency and source-specific controls survive reconnect',{timeout:12000},async t=>{
+  const base=await setup(t,true), id='K767U3JVM2';
+  const host=await socketClient(t,base,id,{op:'create',media,key:hostKey});
+  const join={op:'join',pass:randomBytes(16).toString('hex')};
+  const guest=await socketClient(t,base,id,join);
+  for (const source of ['flicky','ultra','multi','phantom','hindi','omni']) {
+    const selected=guest.next('source');
+    host.sendParty({op:'source',source});
+    const session=await selected;
+    const received=guest.next('play');
+    host.sendParty({op:'play',source:source==='omni'?'multi':'omni',time:999,playing:true,rate:1});
+    host.sendParty({op:'play',source,time:25,playing:true,rate:1.25,sampledAt:1});
+    const play=await received;
+    assert.equal(play.rev,session.rev+1);
+    assert.equal(play.state.source,source);
+    assert.equal(play.state.time,25);
+    assert.equal(play.state.controlled,true);
+    assert.ok(play.now-play.state.at>=1000 && play.now-play.state.at<1250);
+  }
+  const clock=await guest.next('clock');
+  assert.equal(clock.state.rate,1.25);
+  assert.ok(clock.state.playing);
+  guest.disconnect();
+  host.sendParty({op:'seek',source:'omni',time:110,playing:true,rate:1});
+  const barrier=host.next('pong');
+  host.sendParty({op:'ping',sent:0});
+  await barrier;
+  const back=await socketClient(t,base,id,join);
+  assert.equal(back.first.state.time,110);
+  assert.equal(back.first.state.playing,true);
+  const pause=back.next('pause');
+  host.sendParty({op:'pause',source:'omni',time:115,playing:false,rate:1});
+  assert.equal((await pause).state.time,115);
+  host.sendParty({op:'leave'});
+});
+
+test('typing is room scoped, ignores forged names and drafts, and respects chat settings',{timeout:8000},async t=>{
+  const base=await setup(t,true), id='KD6UF7BZHY';
+  const host=await socketClient(t,base,id,{op:'create',media,key:hostKey});
+  const guest=await socketClient(t,base,id,{op:'join',name:'Dev'});
+  const seen=[];
+  host.on('party',msg=>{ if (msg.op==='typing') seen.push(msg); });
+  const typing=host.next('typing');
+  guest.sendParty({op:'typing',value:true,name:'Host',text:'private draft',id:host.first.id});
+  const event=await typing;
+  assert.equal(event.name,'Dev');
+  assert.equal(event.id,guest.first.id);
+  assert.equal(event.text,undefined);
+  const stopped=host.next('typing');
+  guest.sendParty({op:'typing',value:false});
+  assert.equal((await stopped).value,false);
+  const disabled=guest.next('people');
+  host.sendParty({op:'settings',settings:{chat:false}});
+  await disabled;
+  await new Promise(resolve=>setTimeout(resolve,500));
+  const barrier=host.next('reaction');
+  guest.sendParty({op:'typing',value:true});
+  guest.sendParty({op:'reaction',text:'🔥'});
+  await barrier;
+  assert.equal(seen.length,2);
+  host.sendParty({op:'leave'});
+});
+
+test('guest playback gently corrects drift and skips straight to the host after a stall',()=>{
+  const fs=require('node:fs'), vm=require('node:vm');
+  const partyVideo=vm.runInNewContext(fs.readFileSync(require.resolve('./party-bridge/media.js'),'utf8')+
+    '\npartyVideo',{AbortController,performance});
+  const video=Object.assign(new EventTarget(),{
+    readyState:4,currentTime:50,duration:120,paused:false,playbackRate:1,
+    pause(){this.paused=true;},play(){this.paused=false;return Promise.resolve();}
+  });
+  const player=partyVideo(video,()=>{},assert.fail);
+  const follow=(time,playing=true,force=false)=>player.apply({time,playing,rate:1},force);
+  follow(50.3);
+  assert.equal(video.playbackRate,1.04);
+  assert.equal(video.currentTime,50);
+  follow(49.8);
+  assert.equal(video.playbackRate,.96);
+  follow(50.02);
+  assert.equal(video.playbackRate,1);
+  video.dispatchEvent(new Event('waiting'));
+  assert.equal(player.read().playing,false);
+  video.dispatchEvent(new Event('canplay'));
+  follow(65);
+  assert.equal(video.currentTime,65);
+  follow(13,false,true);
+  assert.equal(video.currentTime,13);
+  assert.equal(video.paused,true);
+  follow(13,true,true);
+  assert.equal(video.paused,false);
+  player.stop();
+});

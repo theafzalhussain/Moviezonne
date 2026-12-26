@@ -1,20 +1,28 @@
 # MovieZone Watch Party
 
-Open a movie or choose an episode on its watch page. Choose **Watch Party**, set your display name, room title, seat limit and theme, then select **Create room**. A seat includes the host. Tap the code to copy it, use **Copy link**, or choose **Share** to open the device share sheet. Browsers without a share sheet offer WhatsApp and email links.
+On the homepage, select the floating **Watch Party** button. On phones it sits in the middle of the bottom navigation. Search for a movie or series, select a result and, for series, enter the season and episode. Set your display name, room title, seat limit and theme, then select **Create room**. A seat includes the host. Tap the code to copy it, use **Copy link**, or choose **Share** to open the device share sheet. Browsers without a share sheet offer WhatsApp and email links.
 
-Friends can open the invitation or use **Join Watch Party** in the footer. The join screen accepts a full invitation URL or a 10-character code. Spaces, case and hyphens are ignored. The host uses the usual player controls. Guests can use **Sync now** or tap play if the browser requires a gesture.
+Friends can open the invitation or select **Watch Party** on the homepage and then **Join room**. The join screen accepts a full invitation URL or a 10-character code. Spaces, case and hyphens are ignored. The host uses the usual player controls. Guests follow automatically. If the browser blocks autoplay, tap play once inside the player.
 
-The participant list shows who is ready. Chat and emoji reactions are live. Each browser keeps up to 80 entries on screen for the current visit. The server stores no chat history. Display names are self-chosen. Use the host star to identify the host. Hosts can change themes, disable text chat, lock new joins, and remove viewers. Lock the room before removing someone if you want to keep them out.
+The side panel has **Chat** and **People** tabs. Chat and emoji reactions are live. Messages from the same person within two minutes are grouped, your own messages sit on the right, and `@YourName` mentions are highlighted. Reactions also float over the video for everyone. The chat shows when people join or leave, when the host changes the server, locks the room or turns chat off, and when your connection drops and recovers. A badge counts unread messages on the Chat tab and in the browser tab title. Press `/` to start typing and `T` for theater mode on desktop. Typing indicators send only an activity flag. They clear after two seconds of inactivity, on send, blur or disconnect, or when the host disables chat. Each browser keeps up to 150 entries on screen for the current visit. The server stores no chat history. Display names are self-chosen. Use the host star to identify the host. Hosts can change themes, disable text chat, lock new joins, and remove viewers from the People tab. Ending the party and removing a viewer both ask for confirmation. Lock the room before removing someone if you want to keep them out.
+
+The room checks playback automatically. **Auto sync** on the selected server means the player has reported its state. The guest badge shows **In sync** only when the time, playback state and speed agree with the room within tolerance. The header shows an estimate of round-trip network latency, separate from playback drift.
 
 Under the player, **Playback servers** lists the watch page’s first six choices. A host change switches the room default for current viewers and late arrivals. A guest can override it on their own device and choose **Use host server** to follow again. Only one player is loaded per device.
 
-**OmniPlay 4K** uses the [VidRift control API](https://vidrift.net/docs/) for automatic playback sync. **Flicky Stream**, **4K Ultra HD**, **MultiLang HD**, **Phantom Multi** and **Hindi Dub 4K** use manual controls. The server selection is shared, but guests start, pause and seek on their own players. When the host returns to OmniPlay, the room restores the last synced position, which can differ from progress made in a manual player.
- Each participant loads the same title independently. Playback depends on the provider and each viewer's access. **Playback options** also lets everyone pick a matching video on their own device. No file is uploaded. Choose matching editions and start another room when changing episodes.
+**OmniPlay 4K** uses the [VidRift control API](https://vidrift.net/docs/). Under **Playback options** each participant can also choose the same video file locally. Files stay on the device. Use matching editions and start another room when changing episodes.
+
+### Optional desktop helper for the other five players
+
+The repository includes a Chromium extension in [party-bridge](party-bridge). To test it on a desktop, open `chrome://extensions`, enable Developer mode, select **Load unpacked**, choose that folder and reload the party page. Every participant using an alternate embed needs it on their own browser. Deploying the site does not install the extension.
+
+The helper supports one visible HTML video in a direct Flicky Stream, 4K Ultra HD, MultiLang HD, Phantom Multi or Hindi Dub 4K frame on the listed origins. It listens to the direct parent at MovieZone or the local development site. No room keys, chat, media files or player URLs pass through it. The site accepts samples only from the selected frame and origin. A nested cross-origin player or a player without an accessible video may not respond. While the party is in the foreground, a missing helper is normally detected in about five seconds after frame load. The check allows additional time for loading video. If control messages stop arriving, MovieZone shows a notice and switches to OmniPlay. Failure on the host changes the room server, while failure on a guest changes only that device. A fallback is playback from OmniPlay and depends on that provider having the same title. When OmniPlay itself is unavailable, the room keeps chat open and reports the problem.
 
 ## Run
 
 - Run `npm ci`, `npm start`, and open the site at `http://localhost:3001`. Use separate browser profiles for testing. A localhost link is only usable on the same machine.
 - Run `npm run test:party` for real Socket.IO and legacy WebSocket clients against an ephemeral local server. Set `PARTY_TEST_URL` to an isolated local Worker origin to exercise the same tests against that runtime.
+- With Python packages `av` and `playwright` and Playwright Chromium installed, run `python scripts/watch-party-browser.py` from the project root. This offline test uses real Socket.IO rooms, the unpacked helper, and a generated silent WebM in six simulated provider frames. It verifies host controls, guest correction, network recovery, typing, messages, and switching away from unresponsive frames. It does not verify third-party availability.
 - On a Node host, expose HTTPS and pass WebSocket upgrades, the original Host, Origin, and Sec-WebSocket-Protocol headers through to `/api/party-io/` including its query string, and `/api/watch-party` for older WebSocket clients. Use a single Node process for rooms or route all connections for the same room to one process. Ordinary round-robin PM2 clustering splits rooms.
 - On Cloudflare, deploy the Worker with the included `WATCH_PARTY` Durable Object binding and `party-v1` migration in `wrangler.jsonc`. Each room has a dedicated object. The Worker uses the standard WebSocket API with active in-memory sessions. Open connections may incur duration charges. Evaluate connection limits and edge rate limiting before broad rollout.
 - A static or Vercel-only deployment needs a WebSocket-capable backend on the same origin for `/api/party-io/`.
@@ -29,7 +37,8 @@ The working client is in [party.js](party.js). This smaller example uses the sam
 <a id="invite"></a>
 <p id="notice" role="status"></p>
 <script src="/socket.io.min.js?v=4.8.4"></script>
-<script src="/party-sync.js?v=2"></script>
+<script src="/party-sync.js?v=4"></script>
+<script src="/party-bridge/media.js?v=1"></script>
 <script>
 const video = document.getElementById('film');
 const notice = document.getElementById('notice');
@@ -55,18 +64,18 @@ document.getElementById('connect').onclick = function () {
         a.textContent = 'Copy this invitation link';
         session.update('sync', {time:video.currentTime, playing:!video.paused, rate:video.playbackRate});
       }
-      if (msg.state && !session.host) follow();
+      if (msg.state && !session.host) follow(['welcome','play','pause','seek'].includes(msg.op));
     }
   });
-  function follow() {
-    if (client.ready) player.apply({...client.state, time:client.target()}, .35);
+  function follow(force=false) {
+    if (client.ready) player.apply({...client.state, time:client.target()}, force);
   }
   player = partyVideo(video, (state, event) => {
     if (!client.host) {
-      if (event === 'loadedmetadata') follow();
+      if (event === 'loadedmetadata' || event === 'canplay') follow();
       return;
     }
-    const op = {play:'play', pause:'pause', seeked:'seek', ended:'pause', ratechange:'sync'}[event];
+    const op = {playing:'play', waiting:'pause', pause:'pause', seeked:'seek', ended:'pause', ratechange:'sync'}[event];
     if (op) client.update(op, state);
   }, () => { notice.textContent = 'Press play to enable playback.'; });
 };
@@ -76,7 +85,7 @@ document.getElementById('connect').onclick = function () {
 ## Room behaviour
 
 - The invitation uses a random 10-character code in the URL fragment. Creation retries on an active-code collision. Anyone with the code or link can join an unlocked room up to its seat limit. The first frame establishes the host with a separate 32-byte key stored in the host tab's session storage. Keep WebSocket headers and payloads out of logs.
-- The server validates the media identity, playback position and rate, assigns an increasing revision and timestamps each snapshot. It rejects guest playback commands. The browser estimates server time using heartbeats and corrects drift on playback updates.
+- The server validates the media identity, playback position and rate, assigns an increasing revision and timestamps each snapshot. It rejects guest playback commands. The browser uses recent low-latency heartbeat samples to estimate server time. Host snapshots include a bounded capture timestamp. During playback the server also sends guests the current timeline every two seconds. Guests correct small errors and seek on larger gaps, including after a stall or reconnect. Background tabs, buffering and browser autoplay policy can delay convergence.
 - Up to 12 people including the host. Rooms expire after six hours. The host can end the session immediately. If the host drops, guests pause and the original tab can rejoin for 45 seconds after disconnection is detected. Rooms are temporary and do not survive server restarts or Worker replacement.
 - The room client uses Socket.IO 4 over WebSocket. Both runtimes use the Socket.IO server. `party-engine.js` connects the Engine.IO transport to a Cloudflare WebSocket. The browser bundle `socket.io.min.js` comes from the installed `socket.io-client/dist` package, with the MIT license included. Keep the bundle version and the script URL in sync during upgrades.
 - `party-node.js` and the Worker share `party-room.js`. The navigation button opens a dedicated room page, so the rest of the website loads no WebSocket code or room connections.

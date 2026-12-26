@@ -58,33 +58,41 @@
 
   var css = [
     /* ── WhatsApp floating button ── */
-    '.mz-wa-fab{position:fixed;right:24px;bottom:24px;z-index:9050;display:flex;align-items:center;gap:0;',
-    'height:56px;min-width:56px;padding:0;border-radius:999px;text-decoration:none;color:#fff;',
-    'background:radial-gradient(120% 120% at 30% 20%,rgba(255,255,255,.10) 0%,rgba(255,255,255,0) 55%),linear-gradient(180deg,#1b1b2a 0%,#0b0b14 100%);',
-    'border:1px solid rgba(255,255,255,.10);box-shadow:0 10px 28px -8px rgba(0,0,0,.75),0 0 0 1px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.08);',
-    'opacity:0;transform:translateY(14px) scale(.92);pointer-events:none;',
-    'transition:opacity .35s ease,transform .35s cubic-bezier(.2,.8,.2,1),box-shadow .25s ease,border-color .25s ease,background-color .25s ease;-webkit-tap-highlight-color:transparent}',
+    '.mz-wa-fab{position:fixed;right:max(24px,env(safe-area-inset-right));bottom:calc(24px + env(safe-area-inset-bottom));z-index:980;',
+    'box-sizing:border-box;display:inline-flex;align-items:center;padding:5px;border-radius:999px;text-decoration:none;color:#fff4dc;',
+    'border:1px solid transparent;background:linear-gradient(112deg,#19362e,#0c1118 74%) padding-box,',
+    'linear-gradient(135deg,#fff0bc,#c69551 38%,#3e705a 68%,#81efbe) border-box;',
+    'box-shadow:0 0 0 3px #090c14b8,0 8px 24px #0009,0 0 30px #1cd88730;',
+    'opacity:0;transform:translateY(12px) scale(.94);pointer-events:none;touch-action:manipulation;',
+    'transition:opacity .25s ease,transform .3s cubic-bezier(.2,.8,.2,1),box-shadow .25s ease;-webkit-tap-highlight-color:transparent}',
     '.mz-wa-fab.is-ready{opacity:1;transform:none;pointer-events:auto}',
-    '.mz-wa-fab.is-hidden{opacity:0;transform:translateY(14px) scale(.92);pointer-events:none}',
-    '.mz-wa-ico{display:grid;place-items:center;width:56px;height:56px;flex:none}',
-    '.mz-wa-ico svg{width:26px;height:26px;fill:currentColor;transition:fill .25s ease,transform .25s ease}',
-    '.mz-wa-label{max-width:0;overflow:hidden;white-space:nowrap;font:600 14px/1 Outfit,system-ui,sans-serif;letter-spacing:.01em;',
-    'transition:max-width .35s cubic-bezier(.2,.8,.2,1),padding .35s ease;padding:0}',
-    '@media (hover:hover){.mz-wa-fab:hover{border-color:rgba(37,211,102,.55);box-shadow:0 14px 34px -10px rgba(0,0,0,.8),0 0 0 1px rgba(37,211,102,.35),0 10px 30px -10px rgba(37,211,102,.55)}',
-    '.mz-wa-fab:hover .mz-wa-ico svg{fill:#25D366;transform:scale(1.06)}',
-    '.mz-wa-fab:hover .mz-wa-label{max-width:200px;padding-right:20px}}',
-    '.mz-wa-fab:focus-visible{outline:2px solid #25D366;outline-offset:3px}',
-    '.mz-wa-fab:focus-visible .mz-wa-ico svg{fill:#25D366}',
-    '.mz-wa-fab:active{transform:scale(.95)}',
-    /* Phones: sit above the bottom tab bar (and the iOS home indicator). */
-    '@media (max-width:768px){.mz-wa-fab{right:16px;bottom:calc(78px + env(safe-area-inset-bottom,0px));height:52px;min-width:52px}',
-    '.mz-wa-ico{width:52px;height:52px}.mz-wa-ico svg{width:24px;height:24px;fill:#25D366}}',
-    '.mz-wa-fab.is-inline{position:static;z-index:auto;width:fit-content;height:44px;grid-column:1/-1;justify-self:center}',
-    '.footer-brand .mz-wa-fab.is-inline{margin-top:12px}',
-    '.mz-wa-fab.is-inline .mz-wa-ico{width:42px;height:42px}',
-    '.mz-wa-fab.is-inline svg{fill:#25D366;width:21px;height:21px}',
-    '.mz-wa-fab.is-inline .mz-wa-label{max-width:none;padding-right:16px;font-size:13px}',
-    '@media (prefers-reduced-motion:reduce){.mz-wa-fab,.mz-wa-label,.mz-wa-ico svg{transition:none}}',
+    '.mz-wa-fab.is-hidden{opacity:0;transform:translateY(12px) scale(.94);pointer-events:none}',
+    '.mz-wa-fab .mz-wa-ico{display:block;width:48px;height:48px;flex:none;border-radius:50%;transition:transform .28s ease}',
+    '@media(max-width:1024px){.mz-wa-fab:not(.is-inline) .mz-wa-ico{width:40px;height:40px}}',
+    '@media(max-width:768px){.mz-wa-fab:not(.is-inline){right:max(14px,env(safe-area-inset-right));bottom:calc(76px + env(safe-area-inset-bottom))}',
+    '.mz-wa-fab:not(.is-inline) .mz-wa-ico{width:36px;height:36px}}',
+    '#mobileNavOverlay.open ~ .mz-wa-fab,#navbar.mz-msearch-open ~ .mz-wa-fab{display:none}',
+    '.mz-wa-label{max-width:0;overflow:hidden;white-space:nowrap;font:650 14px/1.3 Outfit,system-ui,sans-serif;',
+    'transition:max-width .3s cubic-bezier(.2,.8,.2,1),padding .3s ease;padding:0}',
+    '.mz-wa-fab:focus-visible{outline:3px solid #ffe3a9;outline-offset:5px}',
+    '.mz-wa-fab:focus-visible .mz-wa-label{max-width:190px;padding:0 14px 0 10px}',
+    '@media (hover:hover){.mz-wa-fab.is-ready:not(.is-hidden):hover{color:#fff4dc;transform:translateY(-3px);box-shadow:0 10px 26px #0008,0 0 22px #20cc8847}',
+    '.mz-wa-fab:hover .mz-wa-ico{transform:rotate(-7deg)}',
+    '.mz-wa-fab:hover .mz-wa-label{max-width:190px;padding:0 14px 0 10px}}',
+    '.mz-wa-fab.is-ready:not(.is-hidden):active{transform:scale(.96)}',
+    /* Keep the small vertical motion independent of hover and press transforms. */
+    '@media (prefers-reduced-motion:no-preference){',
+    '.mz-wa-fab.is-ready:not(.is-inline):not(.is-hidden){animation:mzWaFloat 3.8s ease-in-out infinite!important}',
+    '.mz-wa-fab.is-ready:not(.is-inline):is(:hover,:focus-visible,:active){animation-play-state:paused!important}',
+    '@keyframes mzWaFloat{0%,100%{translate:0 0}50%{translate:0 -5px}}',
+    '.mz-wa-fab.is-ready:not(.is-inline):not(.is-hidden):not(:hover):not(:focus-visible)::before{content:"";position:absolute;inset:-2px;pointer-events:none;',
+    'border:1px solid #74efb7;border-radius:inherit;animation:mzWaHalo 4.6s ease-out infinite}',
+    '@keyframes mzWaHalo{0%,55%{opacity:0;transform:scale(1)}64%{opacity:.5}100%{opacity:0;transform:scale(1.33)}}}',
+    '.mz-wa-fab.is-inline{position:static;z-index:auto;width:fit-content;max-width:100%;padding:5px;grid-column:1/-1;justify-self:center;',
+    'box-shadow:0 5px 16px #0004,0 0 16px #1cd88714}',
+    '.mz-wa-fab.is-inline .mz-wa-ico{width:34px;height:34px}',
+    '.mz-wa-fab.is-inline .mz-wa-label{max-width:none;padding:0 12px 0 9px;font-size:13px;white-space:normal}',
+    '@media (prefers-reduced-motion:reduce){.mz-wa-fab,.mz-wa-label,.mz-wa-ico{transition:none!important;transform:none!important}}',
 
     /* ── Voice search: mic button inside the search box ── */
     /* The field is a block with an absolutely placed icon (left), Ctrl-K hint
@@ -245,7 +253,6 @@
   style.textContent = css;
   document.head.appendChild(style);
 
-  var WA_PATH = 'M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413z';
   var MIC_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
     '<rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3.5"/><path d="M8.5 21.5h7"/></svg>';
 
@@ -303,7 +310,7 @@
     a.target = '_blank';
     a.rel = 'noopener noreferrer';
     a.setAttribute('aria-label', 'Share on WhatsApp');
-    a.innerHTML = '<span class="mz-wa-ico"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="' + WA_PATH + '"/></svg></span>' +
+    a.innerHTML = '<img class="mz-wa-ico" src="/whatsapp-share.svg?v=1" width="48" height="48" alt="">' +
       '<span class="mz-wa-label">Share on WhatsApp</span>';
     // The href is rebuilt at the moment of the tap, so it always shares what
     // is on screen NOW — the open title, or the homepage once it is closed.
@@ -311,25 +318,15 @@
     a.addEventListener('pointerdown', refresh);
     a.addEventListener('focus', refresh);
     a.addEventListener('click', refresh);
-    // Keep phone content unobstructed. Share the home link in the footer,
-    // and place title sharing with the actions while a detail view is open.
-    var compact = window.matchMedia('(max-width: 1024px)');
-    var footer = document.querySelector('.footer-brand');
+    // Float above the phone tab bar. Move the same link into the title actions
+    // while the detail view is open so sharing never covers the player.
     var actions = document.querySelector('#modalBox .modal-actions');
 
-    /*  An open category dropdown also hides it. On a small phone (360x640) the
-     *  panel reaches down into the corner this button sits in, and no z-index on
-     *  the panel can win: it lives inside #movies-section, whose
-     *  content-visibility:auto implies contain:paint and so a stacking context of
-     *  its own, while this button sits on <body> at z-index 9050. The bottom
-     *  items ("Animation") were under the button and could not be tapped. The
-     *  menu is a short-lived choice, so the share button steps aside until it
-     *  closes. */
+    // Category panels can extend under the floating button on small screens.
     function menuOpen() { return !!document.querySelector('.cat-group.is-open'); }
     function sync() {
       var inDetails = overlay && overlay.classList.contains('open');
-      var host = inDetails ? actions : (compact.matches ? footer : null);
-      host = host || document.body;
+      var host = inDetails && actions ? actions : document.body;
       if (a.parentNode !== host) {
         a.classList.toggle('is-inline', host !== document.body);
         host.appendChild(a);
@@ -345,8 +342,6 @@
     var overlay = document.getElementById('modal-overlay');
     var embed = document.getElementById('videoEmbed');
     var strip = document.getElementById('catTabs');
-    if (compact.addEventListener) compact.addEventListener('change', sync);
-    else if (compact.addListener) compact.addListener(sync);
     if (typeof MutationObserver === 'function') {
       var mo = new MutationObserver(sync);
       if (overlay) mo.observe(overlay, { attributes: true, attributeFilter: ['class'] });

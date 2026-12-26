@@ -33,7 +33,7 @@ class PartyRoom {
     this.created = Date.now();
     this.host = null;
     this.state = { source: 'omni', playing: false, time: 0, rate: 1, at: Date.now() };
-    this.timer = setInterval(() => this.check(), 5000);
+    this.timer = setInterval(() => this.check(), 2000);
     this.timer.unref?.();
   }
 
@@ -174,11 +174,22 @@ class PartyRoom {
       if (peer.ready !== msg.value) { peer.ready=msg.value; this.presence(); }
       return;
     }
+    if (msg.op === 'typing') {
+      if (!this.settings.chat || typeof msg.value !== 'boolean') return;
+      if (msg.value && now - (peer.lastTyping || 0) < 450) return;
+      if (msg.value) peer.lastTyping = now;
+      if (msg.value || peer.typing) {
+        peer.typing = msg.value;
+        this.broadcast({op:'typing',id:peer.id,name:peer.name,value:msg.value},peer);
+      }
+      return;
+    }
     if (msg.op === 'chat' || msg.op === 'reaction') {
       if (now - (peer.spoke || 0) < 650) return this.send(peer,{op:'notice',text:'Give others a moment to respond.'});
       const text = clean(msg.text,180);
       if (!text || (msg.op==='chat' && !this.settings.chat) ||
           (msg.op==='reaction' && !['👏','😂','❤️','😮','🔥','🍿'].includes(text))) return;
+      if (msg.op==='chat') peer.typing=false;
       peer.spoke=now;
       this.broadcast({op:msg.op,id:peer.id,name:peer.name,host:peer===this.host,text});
       return;
@@ -204,17 +215,21 @@ class PartyRoom {
       const state=this.state;
       if (state.playing) state.time += Math.max(0,now-state.at)*state.rate/1000;
       state.source=msg.source;
+      state.controlled=false;
       state.playing=false;
       state.at=now;
       this.broadcast({op:'source',state,rev:++this.rev});
       return;
     }
     // A late progress sample from the previous iframe cannot restart a paused timeline.
-    if (this.state.source!=='omni') return;
+    if ((msg.source ?? 'omni') !== this.state.source) return;
     if (!['play','pause','seek','sync'].includes(msg.op) || typeof msg.playing !== 'boolean' ||
         !Number.isFinite(msg.time) || msg.time < 0 || msg.time > 604800 ||
         !Number.isFinite(msg.rate) || msg.rate < 0.25 || msg.rate > 4) return reject('Invalid playback');
-    this.state = { source: this.state.source, time: msg.time, rate: msg.rate, at: now,
+    // Charge only bounded upstream latency to the timeline. A paused position
+    // is always exact, and older clients can omit the sample timestamp.
+    const at = Number.isFinite(msg.sampledAt) ? Math.min(now, Math.max(now-1000, msg.sampledAt)) : now;
+    this.state = { source: this.state.source, controlled:true, time: msg.time, rate: msg.rate, at,
       playing: msg.op === 'play' || (msg.op !== 'pause' && msg.playing) };
     this.broadcast({ op: msg.op, state: this.state, rev: ++this.rev }, peer);
   }
@@ -223,7 +238,7 @@ class PartyRoom {
     if (!this.peers.delete(peer.socket) || this.closed) return;
     if (peer.pass) {
       if (this.passes.size >= 48) this.passes.delete(this.passes.keys().next().value);
-      this.passes.set(peer.pass, Date.now()+45000);
+      this.passes.set(peer.pass, this.expires);
     }
     if (peer === this.host) {
       const now = Date.now(), state = this.state;
@@ -240,6 +255,9 @@ class PartyRoom {
 
   check() {
     const now = Date.now();
+    if (this.host && this.peers.size > 1 && this.state.playing) {
+      this.broadcast({op:'clock', state:this.state, rev:this.rev}, this.host);
+    }
     if (!this.peers.size && !this.media && now-this.created>10000) return this.end('Empty room');
     if (now >= this.expires || (!this.host && now >= this.resumeUntil)) return this.end('Room expired');
     for (const peer of this.peers.values()) {

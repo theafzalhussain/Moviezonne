@@ -13,8 +13,26 @@ class PartySync {
     });
     const socket = this.socket;
     const heartbeat = () => this.send({op:'ping', sent:Date.now()});
+    let samples = [];
+    this.listeners = new AbortController();
+    const options = {signal:this.listeners.signal};
+    window.addEventListener('offline', () => socket.io.engine?.close(), options);
+    const refresh = () => {
+      if (this.stopped) return;
+      if (!socket.connected) socket.connect();
+      else if (this.ready) {
+        samples = [];
+        heartbeat();
+      }
+    };
+    window.addEventListener('online', refresh, options);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') refresh();
+    }, options);
     const offline = () => {
       clearInterval(this.pings);
+      clearTimeout(this.probe);
+      clearTimeout(this.seekTimer);
       this.ready=false;
       if (!this.stopped) this.onEvent({op:'offline'},this);
     };
@@ -37,9 +55,21 @@ class PartySync {
         this.offset=msg.now-now;
         this.rev=-1;
         heartbeat();
-        this.pings=setInterval(heartbeat,6000);
+        samples=[];
+        // After admission keep trying through network outages, with Socket.IO backoff.
+        socket.io.reconnectionAttempts(Infinity);
+        this.probe=setTimeout(heartbeat,350);
+        this.pings=setInterval(heartbeat,4000);
       }
-      if (msg.op==='pong' && now-msg.sent<2000) this.offset=msg.now-(now+msg.sent)/2;
+      if (msg.op==='pong') {
+        const rtt=now-msg.sent;
+        if (rtt<0 || rtt>2000) return;
+        samples.push({rtt,offset:msg.now-(now+msg.sent)/2});
+        if (samples.length>6) samples.shift();
+        const best=samples.reduce((a,b)=>a.rtt<b.rtt?a:b);
+        this.offset=best.offset;
+        this.rtt=best.rtt;
+      }
       if (msg.state) {
         if (msg.rev<this.rev) return;
         this.state=msg.state;
@@ -47,7 +77,14 @@ class PartySync {
       }
       this.onEvent(msg,this);
     });
-    socket.on('party:close',close);
+    socket.on('party:close',event=>{
+      if (event.code===4008 && this.ready) {
+        // A sleeping tab can outlive its server-side socket. Rejoin with
+        // the same credentials once, then use the normal network backoff.
+        socket.disconnect();
+        this.retry=setTimeout(refresh,500);
+      } else close(event);
+    });
     socket.on('disconnect',why=>{
       if (why==='io server disconnect') close({reason:'Room closed'});
       else offline();
@@ -72,7 +109,18 @@ class PartySync {
 
   // Publish a full snapshot so a dropped event is repaired on the next sample.
   update(op, {time, playing, rate = 1}) {
-    if (this.ready && this.host) this.send({op, time, playing, rate});
+    if (!this.ready || !this.host) return;
+    const packet={op,time,playing,rate,source:this.state.source,sampledAt:Date.now()+this.offset};
+    clearTimeout(this.seekTimer);
+    const publish=()=>{
+      if (packet.source!==this.state.source) return;
+      this.lastControl=performance.now();
+      this.send(packet);
+    };
+    // Coalesce rapid scrubbing without delaying a play or pause.
+    const delay=90-(performance.now()-(this.lastControl ?? -Infinity));
+    if (op==='seek' && delay>0) this.seekTimer=setTimeout(publish,delay);
+    else publish();
   }
 
   target() {
@@ -84,6 +132,10 @@ class PartySync {
     this.stopped=true;
     this.ready=false;
     clearInterval(this.pings);
+    clearTimeout(this.probe);
+    clearTimeout(this.seekTimer);
+    clearTimeout(this.retry);
+    this.listeners.abort();
     this.socket.disconnect();
   }
 
@@ -91,29 +143,4 @@ class PartySync {
     this.send({op:'leave'});
     this.stop();
   }
-}
-
-// Adapter for an HTMLMediaElement. The caller owns the media source.
-function partyVideo(video, report, blocked) {
-  const abort = new AbortController();
-  const read = () => ({time:video.currentTime, playing:!video.paused && !video.ended, rate:video.playbackRate});
-  for (const event of ['loadedmetadata','play','playing','pause','seeked','ratechange','timeupdate','ended','waiting']) {
-    video.addEventListener(event, () => {
-      if (video.readyState || event==='waiting') {
-        const state = read();
-        if (event==='waiting') state.playing = false;
-        report(state, event);
-      }
-    }, {signal:abort.signal});
-  }
-  return {
-    apply({time, playing, rate}, tolerance) {
-      if (!video.readyState) return;
-      if (Math.abs(video.currentTime-time) > tolerance) video.currentTime = Math.min(time,video.duration || time);
-      if (video.playbackRate !== rate) video.playbackRate = rate;
-      if (!playing) video.pause();
-      else if (video.paused) video.play().catch(blocked);
-    },
-    stop() { abort.abort(); video.pause(); }
-  };
 }
