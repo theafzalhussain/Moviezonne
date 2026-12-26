@@ -290,7 +290,7 @@
 // v199: update playback server names.
 // v200: MultiLang HD label and Hindi Dub 4K badge.
 // v201: reorder playback server buttons.
-const CACHE_NAME = 'moviezone-v213';
+const CACHE_NAME = 'moviezone-v218';
 const RUNTIME_CACHE = 'moviezone-runtime-v180';
 const RUNTIME_CACHE_MAX_ENTRIES = 128;
 
@@ -465,12 +465,12 @@ const STATIC_ASSETS = [
    *  instead of the shell. '/' is the same document, answered 200 directly. */
   '/',
   '/tv-mode.min.css?v=1.6',
-  '/moviezone.min.css?v=9.38',
+  '/moviezone.min.css?v=9.39',
   '/tv-mode.min.js?v=2.0',
   '/search-engine.min.js?v=2.1',
   '/release-dates.js?v=1',
-  '/moviezone.min.js?v=18.22',
-  '/tv-perf.min.js?v=1',
+  '/moviezone.min.js?v=18.25',
+  '/tv-perf.min.js?v=2',
   '/manifest.json',
   '/icon-192.png?v=3',
   '/favicon-32.png?v=3',
@@ -520,9 +520,11 @@ const OPTIONAL_ASSETS = [
   // <script> tag for it, it is injected on idle / on demand. Still worth having
   // offline so the install popup works, but it must not be able to fail a
   // service-worker install the way a core-shell entry can.
+  '/pwa-install.css?v=1',
   '/pwa-install.min.js?v=1.9',
   '/mz-pwa.min.js?v=2',
   '/collections-hub.min.js?v=2',
+  '/party-launch.js?v=5',
   '/discovery.js?v=7',
   '/discovery.css?v=6',
   '/fonts/outfit-latin-ext-var.woff2',
@@ -543,14 +545,17 @@ self.addEventListener('install', event => {
         // Core shell failures should remain visible; optional feature data must not
         // reject the whole service-worker install (the catalog can load online).
         await cache.addAll(STATIC_ASSETS);
-        const optionalResults = await Promise.allSettled(
-          OPTIONAL_ASSETS.map(asset => cache.add(asset))
-        );
-        optionalResults.forEach((result, index) => {
-          if (result.status === 'rejected') {
-            console.warn('[MovieZone SW] Optional precache skipped:', OPTIONAL_ASSETS[index]);
+        // Leave bandwidth for the open tab. An update used to start every
+        // provider logo, font and optional script at the same instant.
+        let next = 0;
+        async function preload() {
+          while (next < OPTIONAL_ASSETS.length) {
+            const asset = OPTIONAL_ASSETS[next++];
+            try { await cache.add(asset); }
+            catch { console.warn('[MovieZone SW] Optional precache skipped:', asset); }
           }
-        });
+        }
+        await Promise.all(Array.from({length:4}, preload));
       })
       .then(() => self.skipWaiting())
   );

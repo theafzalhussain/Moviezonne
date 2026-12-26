@@ -882,14 +882,14 @@ async function readBatchPlan(request, url) {
     const { value, error } = await readJsonBody(request);
     if (error) throw new Error(error);
     if (!Array.isArray(value.paths)) throw new Error('body must be {"paths": [...]}');
-    return value.paths;
+    return { paths:value.paths, firstScreen:value.firstScreen === true };
   }
 
   const raw = url.searchParams.get('r');
   if (!raw) throw new Error('r (request plan) is required');
   const parsed = JSON.parse(raw);
   if (!Array.isArray(parsed)) throw new Error('r must be a JSON array');
-  return parsed;
+  return { paths:parsed, firstScreen:false };
 }
 
 /*  ══════════════════════════════════════════════════════════════════════════
@@ -1125,9 +1125,9 @@ function runBatchPlanOnce(planKey, paths, env, ctx, opts) {
 const BATCH_DEADLINE_MS = 7000;
 
 async function handleTmdbBatch(request, env, ctx, url) {
-  let paths;
+  let paths, firstScreen;
   try {
-    paths = await readBatchPlan(request, url);
+    ({ paths, firstScreen } = await readBatchPlan(request, url));
   } catch (e) {
     return json({ error: 'invalid request plan: ' + e.message }, 400);
   }
@@ -1157,7 +1157,8 @@ async function handleTmdbBatch(request, env, ctx, url) {
   const budget = subrequestBudget(env, 0);
   const reserveForAssemble = () => { budget.reserve = new Set(paths).size + 1; };
   // Include the assembled-cache lookup in the foreground work deadline.
-  const deadlineAt = Date.now() + envInt(env, 'BATCH_DEADLINE_MS', BATCH_DEADLINE_MS, 100, 9000);
+  const startedAt = Date.now();
+  const deadlineAt = startedAt + envInt(env, 'BATCH_DEADLINE_MS', BATCH_DEADLINE_MS, 100, 9000);
 
   const batchHeaders = (cacheState) => ({
     'content-type': 'application/json',
@@ -1201,14 +1202,16 @@ async function handleTmdbBatch(request, env, ctx, url) {
   // Keeps every path alive past a deadline answer, so its cache writes still land.
   waitFor(ctx, run.all);
 
-  let timer = null;
-  // Overridable like the other tunables (and so the deadline is testable).
-  const deadlineMs = Math.max(0, deadlineAt - Date.now());
-  const finished = await Promise.race([
-    run.all.then(() => true),
-    new Promise((resolve) => { timer = setTimeout(() => resolve(false), deadlineMs); })
-  ]);
-  if (timer !== null) clearTimeout(timer);
+  // The homepage can render a diverse list without waiting for one slow
+  // upstream. Keep the normal deadline for sparse responses and other plans.
+  // Only complete plans may enter the cache, including after a partial reply.
+  const previewAt = firstScreen && paths.length >= 8
+    ? Math.min(deadlineAt, startedAt + envInt(env, 'SCREEN_BATCH_MS', 2000, 100, 9000))
+    : deadlineAt;
+  let finished = await settleWithin(run.all, Math.max(0, previewAt - Date.now()), null);
+  if (!finished && previewAt < deadlineAt && run.parts.filter(p => p && p.ok).length < paths.length * .75) {
+    finished = await settleWithin(run.all, Math.max(0, deadlineAt - Date.now()), null);
+  }
 
   const parts = finished
     ? run.parts
@@ -2007,7 +2010,7 @@ async function ssrCategoryPage(family, rawSlug, url, env, ctx) {
 
   return ssrHtml(
     seo.renderCategoryPage(slug, cat, results, page, totalPages, latest),
-    SSR_CATEGORY_CACHE,
+    results.length ? SSR_CATEGORY_CACHE : 'no-store',
     page > 1 ? 'noindex, follow' : 'index, follow'
   );
 }
@@ -3106,11 +3109,12 @@ export class WatchParty {
 
 export class ReviewHub extends reviewHub.ReviewHub {}
 
-/*  /api/reviews (GET list, POST submit), /api/reviews/helpful and
- *  /api/reviews/report (POST) and /api/reviews/live (WebSocket). All are
- *  answered by the single ReviewHub object, which holds the MongoDB
- *  connection and the sockets. Writes and sockets must come from this site. */
-const REVIEW_PATHS = new Set(['/api/reviews', '/api/reviews/live', '/api/reviews/helpful', '/api/reviews/report']);
+/*  /api/reviews (GET list, POST submit), /api/reviews/helpful,
+ *  /api/reviews/report and /api/reviews/issue (POST) and /api/reviews/live
+ *  (WebSocket). All are answered by the single ReviewHub object, which holds
+ *  the MongoDB connection and the sockets. Writes and sockets must come from
+ *  this site. */
+const REVIEW_PATHS = new Set(['/api/reviews', '/api/reviews/live', '/api/reviews/helpful', '/api/reviews/report', '/api/reviews/issue']);
 async function handleReviews(request, env, url) {
   const live = url.pathname === '/api/reviews/live';
   if (live) {
@@ -3180,7 +3184,8 @@ export default {
     if (!ctx.blackfire && edgeCache && request.method === 'GET') {
       let cached = null;
       try {
-        cached = await edgeCache.match(cacheKey);
+        // Cap a stalled HTML cache read just as we do for the API cache.
+        cached = await settleWithin(edgeCache.match(cacheKey), TMDB_EDGE_READ_TIMEOUT_MS, null);
       } catch (err) {
         // A cache lookup must never be able to fail the page — render it instead.
         console.log('[edge] lookup failed for ' + url.pathname + ': ' + (err && err.message));
@@ -3209,7 +3214,8 @@ export default {
        *  non-GET key — which would surface as an unhandled waitUntil rejection in
        *  the observability logs, i.e. noise in the one place you look when
        *  diagnosing errors. */
-      if (!ctx.blackfire && edgeCache && ssr.status === 200 && request.method === 'GET') {
+      if (!ctx.blackfire && edgeCache && ssr.status === 200 && request.method === 'GET'
+          && !/no-store/i.test(ssr.headers.get('cache-control') || '')) {
         waitFor(ctx, edgeCache.put(cacheKey, forEdgeStore(ssr.clone())));
       }
       /*  Store the full 200 above, hand the client a 304 below. Doing it in that

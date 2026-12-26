@@ -25,22 +25,37 @@ const ENV = { BREVO_API_KEY: 'test-brevo-key', REVIEW_NOTIFY_EMAIL: 'owner@examp
 const quiet = { error() {}, warn() {}, log() {} };
 
 /*  Enough of a MongoDB collection for the review queries. It records every
- *  find() filter so a test can prove the 4-5 star filter runs in the database. */
+ *  find() filter and counts aggregate() calls, so a test can prove the 4-5 star
+ *  filter runs in the database and that the summary is cached. */
 function memoryCollection() {
   const docs = [];
   const finds = [];
   let next = 0;
+  let aggregates = 0;
   const matches = (d, filter) => {
     if (filter._id && String(d._id) !== String(filter._id)) return false;
     if (filter.mediaType && d.mediaType !== filter.mediaType) return false;
     if (filter.movieId && d.movieId !== filter.movieId) return false;
-    if (filter.rating && !(d.rating >= filter.rating.$gte)) return false;
+    if (typeof filter.rating === 'number' && d.rating !== filter.rating) return false;
+    if (filter.rating && filter.rating.$gte && !(d.rating >= filter.rating.$gte)) return false;
     if (filter.hidden && filter.hidden.$ne === true && d.hidden === true) return false;
+    if (filter.spoiler && filter.spoiler.$ne === true && d.spoiler === true) return false;
+    if (typeof filter.tags === 'string' && !(d.tags || []).includes(filter.tags)) return false;
     return true;
+  };
+  const bySpec = spec => (a, b) => {
+    for (const [k, dir] of Object.entries(spec)) {
+      const x = k === '_id' ? String(a._id) : a[k] ?? -Infinity;
+      const y = k === '_id' ? String(b._id) : b[k] ?? -Infinity;
+      if (x < y) return -dir;
+      if (x > y) return dir;
+    }
+    return 0;
   };
   return {
     docs,
     finds,
+    get aggregates() { return aggregates; },
     async createIndex(spec, options) { return options.name; },
     async insertOne(doc) {
       const _id = (++next).toString(16).padStart(24, 'a');
@@ -56,6 +71,7 @@ function memoryCollection() {
       return { ...d };
     },
     aggregate(pipeline) {
+      aggregates++;
       const rows = docs.filter(d => matches(d, pipeline[0].$match));
       const ratings = {};
       const tags = {};
@@ -63,9 +79,13 @@ function memoryCollection() {
         ratings[d.rating] = (ratings[d.rating] || 0) + 1;
         for (const t of d.tags || []) tags[t] = (tags[t] || 0) + 1;
       }
+      const spoilers = rows.filter(d => d.spoiler === true).length;
+      const top = rows.filter(d => (d.helpful || 0) >= 2).sort(bySpec({ helpful: -1, createdAt: -1 }))[0];
       const out = {
         ratings: Object.entries(ratings).map(([k, n]) => ({ _id: Number(k), n })),
-        tags: Object.entries(tags).map(([k, n]) => ({ _id: k, n })).sort((a, b) => b.n - a.n)
+        tags: Object.entries(tags).map(([k, n]) => ({ _id: k, n })).sort((a, b) => b.n - a.n),
+        spoilers: spoilers ? [{ n: spoilers }] : [],
+        top: top ? [{ _id: top._id }] : []
       };
       return { toArray: async () => [out] };
     },
@@ -74,7 +94,8 @@ function memoryCollection() {
       let rows = docs.filter(d => matches(d, filter));
       const keep = Object.keys(options.projection || {});
       const cursor = {
-        sort() { rows = rows.slice().sort((a, b) => b.createdAt - a.createdAt); return cursor; },
+        sort(spec) { rows = rows.slice().sort(bySpec(spec)); return cursor; },
+        skip(n) { rows = rows.slice(n); return cursor; },
         limit(n) { rows = rows.slice(0, n); return cursor; },
         async toArray() {
           return rows.map(d => {
@@ -209,7 +230,7 @@ test('1-3 star reviews are stored and emailed but never broadcast, listed or cou
   assert.deepEqual(collection.finds.at(-1).rating, { $gte: 4 });
   assert.deepEqual(collection.finds.at(-1).hidden, { $ne: true });
   assert.deepEqual(listed.body.stats, {
-    count: 3, average: 4.7, breakdown: { 5: 2, 4: 1 },
+    count: 3, average: 4.7, breakdown: { 5: 2, 4: 1 }, spoilerFree: 3, topId: '',
     tags: [{ tag: 'acting', count: 3 }, { tag: 'story', count: 2 }]
   });
 });
@@ -329,7 +350,237 @@ test('reviews.js highlight and report lists match the server', () => {
   };
   assert.deepEqual(list('tags'), core.TAGS);
   assert.deepEqual(list('reasons'), core.REPORT_REASONS);
+  assert.deepEqual(list('issueTags'), core.ISSUE_TAGS);
   assert.match(src, /minShown:\s*4,/);
+  assert.match(src, new RegExp('issueMinText:\\s*' + core.ISSUE_MIN_TEXT + ','));
+  assert.match(src, new RegExp('description:\\s*' + core.LIMITS.description + '\\b'));
+});
+
+/* ── Paging: thousands of reviews per title ── */
+
+// 25 public reviews (5 and 4 stars, some spoilers, some tagged, varied votes) plus 3 private low ratings.
+async function seeded() {
+  const collection = memoryCollection();
+  for (let i = 0; i < 25; i++) {
+    await collection.insertOne({
+      movieId: 550, mediaType: 'movie', title: 'Fight Club', name: 'R' + i, rating: i % 3 ? 5 : 4,
+      headline: '', comment: 'Review number ' + i, spoiler: i % 5 === 0, tags: i % 4 ? [] : ['music'],
+      helpful: i === 7 ? 9 : i % 6, createdAt: new Date(Date.UTC(2026, 0, 1) + i * 60000)
+    });
+  }
+  for (let i = 0; i < 3; i++) {
+    await collection.insertOne({ movieId: 550, mediaType: 'movie', name: 'Low' + i, rating: 2, comment: 'meh', helpful: 50, createdAt: new Date() });
+  }
+  return collection;
+}
+const page = (collection, query, cache) => core.getReviews({
+  params: new URLSearchParams('type=movie&id=550&' + query), getCollection: async () => collection, cache, log: quiet
+});
+
+test('pageQuery clamps every parameter and falls back instead of failing', () => {
+  const q = s => core.pageQuery(new URLSearchParams(s));
+  assert.deepEqual(q(''), { sort: 'newest', filter: 'all', offset: 0, limit: core.PAGE_DEFAULT });
+  assert.deepEqual(q('sort=helpful&filter=5&offset=20&limit=6'), { sort: 'helpful', filter: '5', offset: 20, limit: 6 });
+  assert.equal(q('limit=500').limit, core.PAGE_MAX);
+  assert.equal(q('limit=0').limit, 1);
+  assert.equal(q('offset=99999999').offset, 0, 'non-numeric or huge offsets fall back to 0');
+  assert.equal(q('offset=50000').offset, core.OFFSET_MAX);
+  assert.equal(q('offset=-5').offset, 0);
+  assert.equal(q('sort=$where').sort, 'newest');
+  assert.equal(q('filter=3').filter, 'all', 'a private rating cannot be asked for');
+  assert.equal(q('filter=tag:music').filter, 'tag:music');
+  assert.equal(q('filter=tag:nope').filter, 'all');
+  assert.equal(q('filter=nospoiler').filter, 'nospoiler');
+});
+
+test('the list is paged on the server: every public review exactly once, summary on the first page only', async () => {
+  const collection = await seeded();
+  const first = await page(collection, 'limit=10');
+  assert.equal(first.status, 200);
+  assert.equal(first.body.reviews.length, 10);
+  assert.equal(first.body.next, 10);
+  assert.equal(first.body.stats.count, 25);
+  assert.equal(first.body.stats.spoilerFree, 20);
+  assert.deepEqual(first.body.reviews.map(r => r.name).slice(0, 3), ['R24', 'R23', 'R22'], 'newest first');
+
+  const second = await page(collection, 'limit=10&offset=10');
+  assert.equal(second.body.next, 20);
+  assert.equal(second.body.stats, undefined, 'later pages skip the summary');
+  const last = await page(collection, 'limit=10&offset=20');
+  assert.equal(last.body.reviews.length, 5);
+  assert.equal(last.body.next, null, 'no next page past the end');
+
+  const names = [...first.body.reviews, ...second.body.reviews, ...last.body.reviews].map(r => r.name);
+  assert.equal(new Set(names).size, 25);
+  assert.ok(names.every(n => n.startsWith('R')), 'no private low rating on any page');
+});
+
+test('sort and filter run in the database, not on the loaded page', async () => {
+  const collection = await seeded();
+  const helpful = await page(collection, 'sort=helpful&limit=3');
+  assert.deepEqual(helpful.body.reviews.map(r => r.helpful), [9, 5, 5]);
+  assert.equal(helpful.body.reviews[0].name, 'R7');
+  assert.equal(helpful.body.stats.topId, helpful.body.reviews[0].id, 'the most helpful review is named in the summary');
+
+  const rating = await page(collection, 'sort=rating&limit=20');
+  assert.ok(rating.body.reviews.every((r, i, all) => i === 0 || all[i - 1].rating >= r.rating));
+
+  const fours = await page(collection, 'filter=4&limit=20');
+  assert.equal(fours.body.reviews.length, 9);
+  assert.ok(fours.body.reviews.every(r => r.rating === 4));
+  assert.deepEqual(collection.finds.at(-1).rating, 4);
+
+  const clean = await page(collection, 'filter=nospoiler&limit=20&offset=0');
+  assert.equal(clean.body.reviews.length, 20);
+  assert.ok(clean.body.reviews.every(r => !r.spoiler));
+
+  const music = await page(collection, 'filter=tag:music&limit=20');
+  assert.equal(music.body.reviews.length, 7);
+  assert.ok(music.body.reviews.every(r => r.tags.includes('music')));
+  assert.equal(music.body.filter, 'tag:music');
+});
+
+test('the rating summary is cached per title and dropped when a public review arrives', async () => {
+  const collection = await seeded();
+  const cache = new core.StatsCache();
+  await page(collection, '', cache);
+  await page(collection, 'filter=5', cache);
+  await page(collection, 'sort=helpful', cache);
+  assert.equal(collection.aggregates, 1, 'three first pages, one aggregation');
+
+  // A private 2-star review changes nothing public, so the cache stays.
+  const submit = body => core.submitReview({
+    body, ip: Math.random().toString(), limiter: core.createLimiter(), getCollection: async () => collection,
+    broadcast() {}, cache, env: {}, log: quiet
+  });
+  await submit(review({ rating: 2 }));
+  assert.equal((await page(collection, '', cache)).body.stats.count, 25);
+  assert.equal(collection.aggregates, 1);
+
+  await submit(review({ rating: 5 }));
+  assert.equal((await page(collection, '', cache)).body.stats.count, 26, 'a new public review is counted at once');
+  assert.equal(collection.aggregates, 2);
+
+  // Expires on its own, and stays bounded.
+  const small = new core.StatsCache(1000, 2);
+  small.set('a', 1, 0);
+  assert.equal(small.get('a', 999), 1);
+  assert.equal(small.get('a', 1000), null);
+  small.set('a', 1, 0); small.set('b', 2, 0); small.set('c', 3, 0);
+  assert.equal(small.items.size, 2);
+  assert.equal(small.get('a', 1), null, 'the oldest entry is evicted first');
+});
+
+test('Node: the list route passes sort, filter, offset and limit through', async () => {
+  const collection = await seeded();
+  const app = await startNode(collection, fakeBrevo());
+  try {
+    const res = await fetch(app.origin + '/api/reviews?type=movie&id=550&sort=helpful&filter=5&offset=1&limit=2');
+    const body = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(body.reviews.length, 2);
+    assert.ok(body.reviews.every(r => r.rating === 5));
+    assert.equal(body.sort, 'helpful');
+    assert.equal(body.next, 3);
+    assert.equal(body.stats, undefined);
+  } finally {
+    await app.close();
+  }
+});
+
+/* ── Website issues: emailed, never stored ── */
+
+const issue = (over = {}) => ({
+  movieId: 550, mediaType: 'movie', title: 'Fight Club', name: 'Afzal', issues: ['playback', 'lag'],
+  description: 'Server 2 shows a black screen.',
+  context: { page: '/movie/550-fight-club', viewport: '390 x 844', connection: 'Online, 4g', bogus: 'dropped' },
+  ...over
+});
+const sendIssueWith = (extra = {}) => core.submitIssue({
+  body: extra.body, ip: extra.ip || Math.random().toString(), agent: extra.agent, limiter: extra.limiter || core.createLimiter(),
+  env: extra.env || ENV, fetchImpl: extra.brevo || fakeBrevo(), log: quiet
+});
+
+test('validateIssue: a picked type or a description is required; unknown keys are dropped', () => {
+  const ok = core.validateIssue(issue({ issues: ['lag', 'lag', 'nope', 'server'], name: '  Riya  ', description: ' Buffers\r\n\r\n\r\nevery minute ' }), 'Mozilla/5.0 Test');
+  assert.equal(ok.ok, true);
+  assert.deepEqual(ok.issue, {
+    issues: ['lag', 'server'], description: 'Buffers\n\nevery minute', name: 'Riya',
+    movieId: 550, mediaType: 'movie', title: 'Fight Club',
+    context: { page: '/movie/550-fight-club', viewport: '390 x 844', connection: 'Online, 4g' },
+    agent: 'Mozilla/5.0 Test'
+  });
+  // A type alone is enough; so is a description alone.
+  assert.equal(core.validateIssue(issue({ description: '' })).ok, true);
+  assert.equal(core.validateIssue(issue({ issues: [], description: 'The search box does nothing.' })).ok, true);
+  // Neither, or a description too short to mean anything.
+  assert.equal(core.validateIssue(issue({ issues: [], description: '' })).field, 'description');
+  assert.equal(core.validateIssue(issue({ issues: ['bogus'], description: 'broken' })).field, 'description');
+  assert.equal(core.validateIssue(issue({ description: 'x'.repeat(2001) })).field, 'description');
+  // Name is optional but bounded; the title is optional context.
+  assert.equal(core.validateIssue(issue({ name: '' })).ok, true);
+  assert.equal(core.validateIssue(issue({ name: 'x'.repeat(41) })).field, 'name');
+  const noTitle = core.validateIssue(issue({ movieId: 'abc', title: 'Ignored' }));
+  assert.equal(noTitle.ok, true);
+  assert.equal(noTitle.issue.movieId, null);
+  assert.equal(noTitle.issue.title, '');
+  assert.equal(core.validateIssue(issue({ context: 'nope' })).issue.context.page, undefined);
+  assert.equal(core.validateIssue(issue({ website: 'http://spam' })).spam, true);
+  assert.equal(core.validateIssue([]).ok, false);
+});
+
+test('a website issue is emailed to the owner with tags, text and context, and never stored', async () => {
+  const collection = memoryCollection();
+  const brevo = fakeBrevo();
+  const out = await core.submitIssue({
+    body: issue({ name: 'Riya <b>', description: 'Player <script> freezes\nat 10:02' }), ip: '3.3.3.3', agent: 'Mozilla/5.0 (Linux; Android 14)',
+    limiter: core.createLimiter(), env: ENV, fetchImpl: brevo, log: quiet
+  });
+  assert.equal(out.status, 201);
+  assert.equal(out.body.ok, true);
+  assert.equal(collection.docs.length, 0);
+  assert.equal(brevo.calls.length, 1);
+  const mail = brevo.calls[0].body;
+  assert.equal(brevo.calls[0].url, 'https://api.brevo.com/v3/smtp/email');
+  assert.deepEqual(mail.to, [{ email: 'owner@example.com' }]);
+  assert.equal(mail.subject, '🛠️ Website issue: Movie Not Playing, Lag / Buffering on Fight Club');
+  for (const part of ['Movie Not Playing, Lag / Buffering', 'Player &lt;script&gt; freezes<br>at 10:02', 'Riya &lt;b&gt;',
+    'Fight Club (movie 550)', '/movie/550-fight-club', '390 x 844', 'Online, 4g', 'Mozilla/5.0 (Linux; Android 14)']) {
+    assert.ok(mail.htmlContent.includes(part), 'html email has ' + part);
+  }
+  assert.doesNotMatch(mail.htmlContent, /<script>|<b>Riya|dropped/);
+  for (const part of ['Issue: Movie Not Playing, Lag / Buffering', 'Player <script> freezes\nat 10:02', 'From: Riya <b>',
+    'Page: /movie/550-fight-club', 'Viewport: 390 x 844', 'Connection: Online, 4g', 'Browser: Mozilla/5.0 (Linux; Android 14)',
+    'https://moviezone.dev/movie/550']) {
+    assert.ok(mail.textContent.includes(part), 'text email has ' + part);
+  }
+
+  const bare = fakeBrevo();
+  await sendIssueWith({ body: issue({ issues: [], name: '', movieId: undefined, description: 'Search shows nothing at all.' }), brevo: bare });
+  assert.equal(bare.calls[0].body.subject, '🛠️ Website issue: Other issue');
+  assert.match(bare.calls[0].body.textContent, /From: anonymous visitor/);
+  assert.match(bare.calls[0].body.htmlContent, /Open MovieZone/);
+});
+
+test('website issue: the email is the only record, so a failed or unconfigured send fails the submission', async () => {
+  assert.equal((await sendIssueWith({ body: issue(), brevo: fakeBrevo(401) })).status, 503);
+  const brevo = fakeBrevo();
+  assert.equal((await sendIssueWith({ body: issue(), env: {}, brevo })).status, 503);
+  assert.equal(brevo.calls.length, 0);
+
+  const bad = await sendIssueWith({ body: issue({ issues: [], description: '' }), brevo });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.body.field, 'description');
+  assert.equal(brevo.calls.length, 0);
+
+  // Honeypot and rate limit, per visitor address.
+  const limiter = core.createLimiter();
+  const spam = await sendIssueWith({ body: issue({ website: 'bot' }), ip: '4.4.4.4', limiter, brevo });
+  assert.equal(spam.status, 201);
+  assert.equal(brevo.calls.length, 0, 'honeypot sends nothing');
+  for (let i = 0; i < 4; i++) assert.equal((await sendIssueWith({ body: issue(), ip: '4.4.4.4', limiter, brevo })).status, 201);
+  assert.equal((await sendIssueWith({ body: issue(), ip: '4.4.4.4', limiter, brevo })).status, 429);
+  assert.equal(brevo.calls.length, 4);
 });
 
 /* ── review-node: real HTTP + WebSocket ── */
@@ -429,6 +680,7 @@ test('Node: another site cannot write or open the live socket', async () => {
   const app = await startNode(collection, fakeBrevo());
   try {
     assert.equal((await post(app.origin, review(), '/api/reviews', 'https://evil.example')).status, 403);
+    assert.equal((await post(app.origin, issue(), core.ISSUE_PATH, 'https://evil.example')).status, 403);
     assert.equal((await post(app.origin, { id: 'a'.repeat(24) }, core.HELPFUL_PATH, 'https://evil.example')).status, 403);
     assert.equal((await post(app.origin, { id: 'a'.repeat(24), reason: 'spam' }, core.REPORT_PATH, 'https://evil.example')).status, 403);
     assert.equal(collection.docs.length, 0);
@@ -443,6 +695,29 @@ test('Node: another site cannot write or open the live socket', async () => {
 });
 
 /* ── review-hub: the Worker Durable Object ── */
+
+test('Node: a website issue is emailed through the real route and never reaches the list or the database', async () => {
+  const collection = memoryCollection();
+  const brevo = fakeBrevo();
+  const app = await startNode(collection, brevo);
+  try {
+    const viewer = await openLive(app.origin, 'type=movie&id=550');
+    const res = await fetch(app.origin + core.ISSUE_PATH, {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: app.origin, 'user-agent': 'NodeTestAgent/1' }, body: JSON.stringify(issue())
+    });
+    assert.equal(res.status, 201);
+    assert.equal(brevo.calls.length, 1);
+    assert.match(brevo.calls[0].body.textContent, /Browser: NodeTestAgent\/1/);
+    assert.equal(collection.docs.length, 0);
+    const list = await (await fetch(app.origin + '/api/reviews?type=movie&id=550')).json();
+    assert.equal(list.reviews.length, 0);
+    await new Promise(r => setTimeout(r, 100));
+    assert.equal(viewer.of('review').length, 0, 'an issue is never broadcast');
+    viewer.close();
+  } finally {
+    await app.close();
+  }
+});
 
 function hubWith(collection) {
   const sent = { 'movie:550': [], 'movie:551': [] };
@@ -482,6 +757,15 @@ test('Worker hub: routes submit, list, helpful and report; broadcasts to the tit
   assert.equal(report.status, 200);
   assert.equal(brevo.calls.length, 2);
   assert.equal((await hub.fetch(req('{}', '/api/reviews/nope'))).status, 404);
+
+  const docs = collection.docs.length;
+  const sentBefore = sent['movie:550'].length;
+  const filed = await hub.fetch(req(JSON.stringify(issue({ issues: ['server'] })), core.ISSUE_PATH));
+  assert.equal(filed.status, 201);
+  assert.equal(brevo.calls.length, 3);
+  assert.match(brevo.calls[2].body.subject, /Website issue: Server Down on Fight Club/);
+  assert.equal(collection.docs.length, docs, 'an issue is not stored');
+  assert.equal(sent['movie:550'].length, sentBefore, 'an issue is not broadcast');
 
   const list = await hub.fetch(new Request('https://moviezone.dev/api/reviews?type=movie&id=550'));
   const body = await list.json();

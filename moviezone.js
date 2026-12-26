@@ -974,7 +974,7 @@ function watchSurfaceNeedsReset() {
   }
   if (document.fullscreenElement || document.webkitFullscreenElement) return true;
   if (currentModalMovie || currentUpcomingMovie || activeTrailerStopper) return true;
-  if (isPlayerFullscreen || window._mzRetryTimer || _mzPrewarm) return true;
+  if (isPlayerFullscreen || window._mzRetryTimer || window._mzTryAllTimer) return true;
   if (document.body && document.body.style.overflow) return true;
   return window.location.hash.startsWith('#watch-');
 }
@@ -995,7 +995,6 @@ function resetRestoredWatchSurface() {
   for (const id of ['videoEmbed', 'udTrailerEmbed']) {
     const embed = document.getElementById(id);
     if (embed) {
-      if (id === 'videoEmbed') { try { destroyPrewarm(); } catch (e) {} }
       embed.innerHTML = '';
       embed.classList.remove('fullscreen-mode');
     }
@@ -1023,9 +1022,8 @@ function resetRestoredWatchSurface() {
     try { activeTrailerStopper(); } catch (error) {}
   }
   activeTrailerStopper = null;
-  if (window._mzRetryTimer) {
-    clearTimeout(window._mzRetryTimer);
-    window._mzRetryTimer = null;
+  if (typeof cancelPlayerTimers === "function") {
+    cancelPlayerTimers();
   }
   document.removeEventListener('keydown', exitFSOnEsc);
   document.body.style.overflow = '';
@@ -1839,10 +1837,9 @@ async function _mzFetchWithRetry(urlStr, outerSignal, meta) {
      *  entry, so it cannot already be spent here. */
     if (attempt > 0 && spent()) break;
 
-    // Retrying while the OS says there is no link just burns battery. Wait for
-    // the connection to come back, but not longer than one backoff window —
-    // the caller has its own retry, so blocking here indefinitely would hang it.
-    if (navigator.onLine === false && attempt > 0) break;
+    // The feed and carousel resume on the online event. Skip even the first
+    // network attempt while offline, after memory and local storage were read.
+    if (navigator.onLine === false) break;
 
     try {
       /*  A retry gets only what is left of the budget. It used to get a fresh
@@ -1955,34 +1952,11 @@ function _mzTmdbFreshMs(urlStr) {
 /*  ══════════════════════════════════════════════════════════════════════
  *  EDGE BATCHING
  *  ══════════════════════════════════════════════════════════════════════
- *  A cold homepage needs 26 TMDB responses before the first card can paint:
- *  loadCarousel() asks for 10, loadMovies('all') for 16. Sent as 26 separate
- *  requests through the concurrency gate they became ~7 sequential rounds, and
- *  on mobile each round costs a full radio round-trip on top of the ~136ms the
- *  API itself takes. That is the mobile P50/P95 problem — not the posters, which
- *  are already lazy with a real srcset.
- *
- *  This sends the whole plan to /api/tmdb/batch in ONE request. The Worker does
- *  the fan-out at the edge, next to TMDB and its KV cache, and returns the
- *  responses in order.
- *
- *  Three properties make this safe to drop in:
- *
- *    1. IT RETURNS Promise.allSettled's SHAPE, because it ends by actually
- *       calling it. The batch response is only used to PRIME tmdbCache; the
- *       per-URL calls that follow then hit memory and never touch the network.
- *       So every caller's downstream code — including the index-sensitive
- *       TV_SOURCE_FROM offset in loadMovies — is untouched.
- *
- *    2. IT FALLS BACK BY DOING NOTHING. If the batch request fails, or the
- *       Worker predates this endpoint and answers 404, the priming step is
- *       skipped and the final allSettled performs the 26 individual requests
- *       exactly as before. Nothing to detect, nothing to configure — the site
- *       works deployed or not.
- *
- *    3. IT SKIPS WHAT IS ALREADY CACHED. A returning visitor whose localStorage
- *       is still fresh sends no batch at all, so this never trades a repeat
- *       visitor's instant load for a first-time visitor's win.
+ *  Each first-page plan primes tmdbCache in one POST to the Worker or Node.
+ *  The carousel and All share four paths. Preserve each plan's original
+ *  positions because the feed uses the index to distinguish movies and TV.
+ *  Cached paths cost no network. A legacy host can fall back to GET, while
+ *  an outage first probes one missing URL to avoid a burst of retries.
  */
 
 /** Below this, a batch costs more than it saves — just let tmdb() run. */
@@ -2059,29 +2033,22 @@ function _mzTmdbProbe(urlStr) {
 /**
  * Fetches many TMDB endpoints in one round-trip.
  *
- * @param {Array<[string, object]>} plan endpoint + params pairs, in the order the
- *        caller will read the results back in
+ * @param {Array<[string, object]>} plan endpoint + params pairs in display order
+ * @param {boolean} firstScreen allow an initial preview while slow paths fill the cache
  * @returns {Promise<Array<{status:string, value?:object, reason?:any}>>}
  *        exactly what Promise.allSettled(plan.map(tmdb)) returns
  */
-async function tmdbBatch(plan) {
-  const run = () => Promise.allSettled(plan.map(([endpoint, params]) => tmdb(endpoint, params)))
+async function tmdbBatch(plan, firstScreen = false) {
+  const run = skipped => Promise.allSettled(plan.map(([endpoint, params]) => {
+    const fallback = skipped && skipped.get(_mzTmdbUrl(endpoint, params));
+    if (fallback) return fallback;
+    return tmdb(endpoint, params);
+  }))
     .then(rows => window.mzDates?.regional(plan,rows) || rows);
 
-  if (isLocalhost) return run(); // dev server has no batch endpoint
-
-  /*  The plan goes out whole and at once.
-   *
-   *  This used to await the two GETs index.html fired from <head> - up to 600 ms -
-   *  and drop whichever had landed from the plan. That made the plan itself
-   *  timing-dependent: the carousel went out as 12, 11 or 10 paths and the ALL
-   *  feed as 16, 15 or 14 - three different plan hashes for the same screen,
-   *  while the Worker caches an assembled plan BY ITS HASH, so on a quiet site
-   *  most first-screen batches became cold assembles at the edge. Every cold
-   *  visitor now sends the identical full plan (one hash, one edge entry shared
-   *  by everybody) and nothing waits. The <head> fetches were deleted with the
-   *  wait: both paths are in the carousel plan, so they had become a second
-   *  download of data this batch already carries. */
+  // The two initial plans start in a fixed order. Four paths from the hero
+  // also appear in All. Reuse their pending batch while fetching the other
+  // feed paths in parallel. Keep the caller's original positions intact.
   const cold = [];
   const staleCopies = [];
   let everyColdPathHasStale = true;
@@ -2096,14 +2063,20 @@ async function tmdbBatch(plan) {
 
   // Only ask for what no cache can answer. On a warm repeat visit this is
   // usually empty and the batch is skipped entirely.
+  // Preserve the original plan order and never mark missing rows as fresh.
+  const cachedOnly = () => run(new Map(cold.map((url, i) => [
+    url, tmdbCache.get(url) || staleCopies[i] || {results: [], _mzFailed: true}
+  ])));
+  if (navigator.onLine === false || _mzPageHiding) return cachedOnly();
   if (cold.length < MZ_BATCH_MIN_REQUESTS) return run();
 
-  const batch = _mzSendBatchOnce(cold);   // never rejects
+  const batch = firstScreen ? _mzScreenBatch(cold) : _mzSendBatchOnce(cold);
+  let partial;
 
   if (everyColdPathHasStale) {
     let timer = null;
     const outcome = await Promise.race([
-      batch.then(() => 'network'),
+      batch.then(result => { partial=result; return 'network'; }),
       new Promise((resolve) => { timer = setTimeout(() => resolve('stale'), MZ_STALE_PAINT_AFTER_MS); })
     ]);
     if (timer !== null) clearTimeout(timer);
@@ -2126,16 +2099,85 @@ async function tmdbBatch(plan) {
       console.debug('[MovieZone] slow network: painted ' + cold.length + ' cached endpoints');
     }
   } else {
-    await batch;
+    partial = await batch;
   }
 
+  // A transport failure can affect every URL. Test one real, uncached path
+  // through the normal shared/retrying GET before launching the rest. A host
+  // without a batch route still falls back immediately on an HTTP 404 or HTML.
+  if (partial === null) {
+    if (navigator.onLine === false || _mzPageHiding) return cachedOnly();
+    const missing = cold.find((url,i) => !tmdbCache.has(url) && !staleCopies[i]);
+    if (!missing) return cachedOnly();
+    const [endpoint, params] = plan.find(([e,p]) => _mzTmdbUrl(e,p) === missing);
+    const before = _mzFetchFailureCount;
+    const check = await tmdb(endpoint, params);
+    if (!check || (check._mzFailed && !check._mzMissing)) {
+      if (_mzFetchFailureCount === before) _mzFetchFailureCount++;
+      return cachedOnly();
+    }
+  }
+
+  // The Worker continues filling slow paths. A second synchronous GET here
+  // would compete with it and put the straggler back on the critical path.
+  if (firstScreen && partial && partial.size && cold.length >= 8) {
+    const skipped = new Map();
+    cold.forEach((url,i) => {
+      if (partial.has(url) && !tmdbCache.has(url)) skipped.set(url, staleCopies[i] || {results:[]});
+    });
+    if (skipped.size && skipped.size <= cold.length / 4) return run(skipped);
+  }
   return run();
 }
 
+const _mzScreenPending = new Map();
+async function _mzScreenBatch(urls) {
+  const shared = new Set();
+  const own = urls.filter(url => {
+    const pending = _mzScreenPending.get(url);
+    if (!pending) return true;
+    shared.add(pending);
+    return false;
+  });
+  if (own.length) {
+    const job = _mzSendBatchOnce(own, true);
+    own.forEach(url => _mzScreenPending.set(url,job));
+    job.then(() => own.forEach(url => _mzScreenPending.delete(url)));
+    shared.add(job);
+  }
+  const complete = Promise.all(shared);
+  // A slow hero must not hold up a usable grid. Give shared requests the
+  // same grace period as a stale paint, and leave the jobs filling the cache.
+  if (shared.size > 1 && urls.length >= 8) {
+    let timer;
+    const ready = await Promise.race([
+      complete,
+      new Promise(resolve => { timer = setTimeout(resolve, MZ_STALE_PAINT_AFTER_MS); })
+    ]);
+    clearTimeout(timer);
+    if (!ready) {
+      // On a slow link neither batch may have resolved at the cutoff.
+      // Recheck as each finishes instead of falling back to the slowest.
+      const waiting = new Set(shared);
+      for (const job of shared) job.then(() => waiting.delete(job));
+      while (waiting.size) {
+        await Promise.race(waiting);
+        const remaining = urls.filter(url => !tmdbCache.has(url));
+        if (remaining.length <= urls.length / 4) return new Set(remaining);
+      }
+    }
+  }
+  const pending = new Set();
+  for (const result of await complete) {
+    if (result === null) return null;
+    if (result) for (const url of result) pending.add(url);
+  }
+  return pending;
+}
+
 /*  The batch POST itself. Primes tmdbCache and the deferred localStorage queue,
- *  and NEVER rejects: a failed batch just means tmdb() does the work URL by URL,
- *  which is the behaviour this replaced. */
-async function _mzSendBatch(cold) {
+ *  and never rejects. A null result signals a transport or capacity failure. */
+async function _mzSendBatch(cold, firstScreen) {
   try {
     // The Worker wants paths relative to /api/tmdb, which is what BASE is.
     const paths = cold.map((urlStr) => urlStr.slice(BASE.length));
@@ -2165,10 +2207,11 @@ async function _mzSendBatch(cold) {
     const response = await fetch(BASE + '/batch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ paths }),
+      body: JSON.stringify({ paths, firstScreen }),
       credentials: 'same-origin',
       signal: _mzTimeoutSignal(MZ_BATCH_TIMEOUT_MS)
     });
+    if (response.status === 429 || response.status >= 500) return null;
     if (!response.ok) throw new Error('batch responded ' + response.status);
     if (!(response.headers.get('content-type') || '').includes('application/json')) {
       // An /api path the Worker does not implement is answered with the SPA
@@ -2198,10 +2241,14 @@ async function _mzSendBatch(cold) {
 
     console.debug('[MovieZone] edge batch primed ' + primed + '/' + paths.length
       + ' endpoints in one request (' + (response.headers.get('x-cache') || '?') + ')');
+    // An upstream outage can also arrive as HTTP 200 with every row rejected.
+    // Probe one endpoint, just as we would after a transport failure.
+    if (!primed && results.length && results.every(row => row?.status === 'rejected')) return null;
+    if (firstScreen && primed >= paths.length * .75 && primed < paths.length) {
+      return cold.filter((_,i) => results[i]?.reason === 'still loading at the edge');
+    }
   } catch (err) {
-    /*  Never fatal. A failed batch just means tmdb() does the work the old way,
-     *  which is the behaviour this replaced.
-     */
+    if (['TypeError','AbortError','TimeoutError'].includes(err.name)) return null;
     console.debug('[MovieZone] edge batch unavailable, falling back to individual requests:',
       err && err.message);
   }
@@ -2212,11 +2259,11 @@ async function _mzSendBatch(cold) {
  *  send the same plan twice because nothing is cached until the first answer
  *  lands. */
 const _mzBatchInFlight = new Map();
-function _mzSendBatchOnce(cold) {
+function _mzSendBatchOnce(cold, firstScreen) {
   const key = cold.join('\n');
   const pending = _mzBatchInFlight.get(key);
   if (pending) return pending;
-  const started = _mzSendBatch(cold);
+  const started = _mzSendBatch(cold, firstScreen);
   _mzBatchInFlight.set(key, started);
   started.then(() => { _mzBatchInFlight.delete(key); });
   return started;
@@ -2425,10 +2472,18 @@ async function init() {
   }
 
   try {
-    // Load carousel and movies in parallel (Promise.allSettled ensures one failure doesn't block other)
+    // A navigation fallback can serve the interactive shell at a category URL.
+    // Load that feed directly, with a queued tap taking precedence.
+    const route = /^\/(?:movies|series)\/([\w-]+)\/?$/.exec(location.pathname);
+    const slug = route && route[1];
+    const category = window.__mzPendingCategory ||
+      ({'top-rated':'toprated', 'web-series':'tv', '4k':'uhd4k', south:'tollywood'}[slug] || slug);
+    delete window.__mzPendingCategory;
+    const selected = category && Array.from(document.querySelectorAll('.cat-tab'))
+      .some(tab => _mzTabCat(tab) === category);
     await Promise.allSettled([
       loadCarousel(),
-      loadMovies('all')
+      selected || category === 'anime' ? filterCat(category) : loadMovies('all')
     ]);
 
     // TOP 10 TRENDING sits just below the hero; kick it off right after the
@@ -5188,7 +5243,7 @@ async function loadCarousel(opts) {
       'air_date.gte': istDateStr(CAROUSEL_TV_AIRED_WITHIN_DAYS),
       language: 'en-US', page: '1'
     }]
-  ]);
+  ], !isRefresh);
 
   const sourceNames = ['trending_week','popular','now_playing','bollywood','south','tollywood','kannada','anime','trending_tv','webseries_en','webseries_hi','anime_tv'];
 
@@ -5214,7 +5269,9 @@ async function loadCarousel(opts) {
       const isTrendSource = CAROUSEL_TREND_SOURCES.indexOf(sourceName) !== -1;
       r.value.results.forEach((m, position) => {
         if (!m) return;
-        m._source = sourceName;
+        // The feed and the deferred cache writer may hold this same row.
+        // Keep carousel-only scores and source tags out of their copies.
+        m = {...m, _source:sourceName};
         if (isTrendSource) m._trendRank = position;
         if (isTvSource) m.media_type = 'tv';
         masterPool.push(m);
@@ -6038,15 +6095,11 @@ function renderTop10(list) {
   }).join('');
 
   rail.innerHTML = html;
+  const firstReveal = section.hidden;
   section.removeAttribute('hidden');
-  /*  Arrows and pill are measured NEXT FRAME, not here. Measuring straight after
-   *  the innerHTML swap forced a full synchronous layout inside this task (the
-   *  section going from display:none to visible moves everything below it):
-   *  3 forced layouts / 310 ms in a 6x-throttled TV load trace, the largest in this
-   *  file. rAF still runs before that frame paints, so the arrows and the pill are
-   *  right the first time the section is seen. The ResizeObserver cannot stand in
-   *  for this: swapping the cards changes scrollWidth, not the rail's own box. */
-  _mzTop10Resync();
+  // Revealing the rail triggers its resize observer after layout. A subsequent
+  // content swap can change scrollWidth without resizing the rail itself.
+  if (!firstReveal || typeof ResizeObserver !== 'function' || !_mzTop10Wired) _mzTop10Resync();
 }
 
 /*  Sizes and positions the toggle's gold indicator from the ACTIVE button's own
@@ -6064,6 +6117,7 @@ function renderTop10(list) {
  *  stylesheet's .is-week fallback.
  */
 function _mzSyncTop10Ind() {
+  if (_mzTop10ToggleHidden()) return;
   const toggle = document.querySelector('#top10-trending .top10-toggle');
   if (!toggle) return;
   const ind = toggle.querySelector('.top10-toggle-ind');
@@ -6073,8 +6127,10 @@ function _mzSyncTop10Ind() {
   // reads flush layout a second time. (The pill is absolute at left:4px, so its
   // own width never moves its offsetLeft.)
   const w = active.offsetWidth, x = active.offsetLeft - ind.offsetLeft;
-  ind.style.width = w + 'px';
-  ind.style.transform = 'translateX(' + x + 'px)';
+  return () => {
+    ind.style.width = w + 'px';
+    ind.style.transform = 'translateX(' + x + 'px)';
+  };
 }
 
 /*  Delegated wiring — set up once. Clicks/keys open the detail modal, the
@@ -6082,6 +6138,7 @@ function _mzSyncTop10Ind() {
  */
 let _mzTop10Wired = false;
 function _mzUpdateTop10Arrows() {
+  if (_mzTop10ToggleHidden()) return;
   const rail = document.getElementById('top10Rail');
   const wrap = rail && rail.closest('.top10-rail-wrap');
   if (!rail || !wrap) return;
@@ -6093,8 +6150,10 @@ function _mzUpdateTop10Arrows() {
   const scrollLeft = rail.scrollLeft;
   const maxScroll = rail.scrollWidth - rail.clientWidth;
   const scrollable = maxScroll > 8;
-  if (prev) prev.hidden = !scrollable || scrollLeft <= 4;
-  if (next) next.hidden = !scrollable || scrollLeft >= (maxScroll - 4);
+  const hidePrev = !scrollable || scrollLeft <= 4;
+  const hideNext = !scrollable || scrollLeft >= maxScroll - 4;
+  if (prev && prev.hidden !== hidePrev) prev.hidden = hidePrev;
+  if (next && next.hidden !== hideNext) next.hidden = hideNext;
 }
 
 /** The scroll/resize-facing wrapper: at most one run per frame. */
@@ -6102,7 +6161,13 @@ const _mzUpdateTop10ArrowsThrottled = mzRafThrottle(_mzUpdateTop10Arrows);
 /*  Arrows AND the toggle pill, one run per frame. Shared by the resize paths, the
  *  font swap, the Today/This Week toggle and renderTop10, so a click that re-renders
  *  a cached window measures once instead of flushing layout at every step. */
-const _mzTop10Resync = mzRafThrottle(() => { _mzUpdateTop10Arrows(); _mzSyncTop10Ind(); });
+function _mzMeasureTop10() {
+  if (_mzTop10ToggleHidden() || document.getElementById('top10-trending')?.hidden) return;
+  const applyIndicator = _mzSyncTop10Ind();
+  _mzUpdateTop10Arrows();
+  if (applyIndicator) applyIndicator();
+}
+const _mzTop10Resync = mzRafThrottle(_mzMeasureTop10);
 
 function initTop10() {
   const section = document.getElementById('top10-trending');
@@ -6156,7 +6221,7 @@ function initTop10() {
      *  continuously while a window is dragged; both callbacks read layout and then
      *  write inline styles. rAF-throttled (_mzTop10Resync) so a drag costs one
      *  measure per frame instead of one per event. */
-    if (typeof ResizeObserver === 'function') new ResizeObserver(_mzTop10Resync).observe(rail);
+    if (typeof ResizeObserver === 'function') new ResizeObserver(_mzMeasureTop10).observe(rail);
     window.addEventListener('resize', _mzTop10Resync, { passive: true });
     window.addEventListener('orientationchange', () => setTimeout(_mzTop10Resync, 150));
     /*  Outfit replacing the fallback face reflows both labels, which moves the
@@ -6263,6 +6328,8 @@ function buildCarousel() {
     button.dataset.loaded = '1';
     const img = document.createElement('img');
     img.alt = '';
+    img.width = 92;
+    img.height = 138;
     img.decoding = 'async';
     img.setAttribute('fetchpriority', 'low');
     // Keep the numbered fallback until the CDN or its same-origin retry succeeds.
@@ -6331,15 +6398,17 @@ function buildCarousel() {
     }
     const selected = thumbs.children[currentSlide];
     if (activePoster !== selected) {
+      const initial = !activePoster && currentSlide === 0;
       if (activePoster) activePoster.setAttribute('aria-current', 'false');
       activePoster = selected;
       activePoster.setAttribute('aria-current', 'true');
-      centerPoster();
+      // Fresh rails start at the first poster, with no geometry read needed.
+      if (!initial) centerPoster();
     }
   }
   buildCarousel.syncQueue = syncQueue;
   if (buildCarousel.detachRail) buildCarousel.detachRail();
-  const railSize = typeof ResizeObserver === 'function' && !saveData && new ResizeObserver(centerPoster);
+  const railSize = typeof ResizeObserver === 'function' && !saveData && new ResizeObserver(() => { if (currentSlide) centerPoster(); });
   if (railSize) railSize.observe(thumbs);
   if (noRail && noRail.addEventListener) noRail.addEventListener('change', syncQueue);
   else if (noRail && noRail.addListener) noRail.addListener(syncQueue);
@@ -8545,7 +8614,8 @@ function _mzPrefetchCategory(cat) {
   const plan = _mzCatPlan(cat, 1);
   if (!plan) return;
   _mzTabPrefetched.add(cat);
-  tmdbBatch(plan);
+  // The tap shares this request, including its deadline for large first pages.
+  tmdbBatch(plan, plan.length >= 8);
 }
 
 /*  How long a pointer or finger has to REST on a card or tab before it costs a
@@ -9699,7 +9769,7 @@ async function loadMovies(cat, isLoadMore = false) {
      */
     const plan = _mzCatPlan(cat, requestedMoviePage);
     const vals = plan
-      ? (await tmdbBatch(plan)).map(r => (r.status === 'fulfilled' && r.value) ? r.value : { results: [] })
+      ? (await tmdbBatch(plan, requestedMoviePage === 1 && plan.length >= 8)).map(r => (r.status === 'fulfilled' && r.value) ? r.value : { results: [] })
       : null;
 
     // A superseded gather may warm tmdb's cache, but it must not spend CPU
@@ -10581,13 +10651,14 @@ document.addEventListener('keydown', (e) => {
       const overflows = maximum > 2;
       const atStart = scrollLeft <= 2;
       const atEnd = scrollLeft >= maximum - 2;
-      controls.hidden = !overflows;
-      previous.disabled = atStart;
-      next.disabled = atEnd;
+      if (controls.hidden !== !overflows) controls.hidden = !overflows;
+      if (previous.disabled !== atStart) previous.disabled = atStart;
+      if (next.disabled !== atEnd) next.disabled = atEnd;
       //  The native scrollbar is hidden, so the only remaining cue that the row
       //  continues is the edge fade. CSS cannot measure overflow, hence the
       //  attribute: providers.css maps it to a mask-image on the rail.
-      rail.dataset.edge = !overflows ? 'none' : atStart ? 'end' : atEnd ? 'start' : 'both';
+      const edge = !overflows ? 'none' : atStart ? 'end' : atEnd ? 'start' : 'both';
+      if (rail.dataset.edge !== edge) rail.dataset.edge = edge;
     }
     /*  ONE coalescing flag for every caller. Scroll used its own requestAnimationFrame
      *  handle and resize used mzRafThrottle, so a scroll and a ResizeObserver
@@ -10645,18 +10716,9 @@ document.addEventListener('keydown', (e) => {
      *  a platform the user may never open now makes the click they DO make slower,
      *  not faster. The fix belongs at the source, and that is where it is. */
 
-    /*  Resize path is rAF-throttled: a ResizeObserver can fire several times for
-     *  one gesture and `resize` fires continuously while a window is dragged, and
-     *  updateControls both reads layout and writes to the DOM.
-     *
-     *  No synchronous first measurement when ResizeObserver exists: observe()
-     *  delivers one after the browser's own first layout, and the throttle runs it
-     *  before that frame paints. The synchronous call ran while this script was
-     *  still evaluating, so its scrollWidth read laid out the whole document mid-
-     *  script (62 ms of forced layout + 84 ms of style in a 4x-throttled phone load
-     *  trace). Revealing the controls later cannot shift the page: providers.css
-     *  keeps a [hidden] control row in the layout, only invisible. */
-    if (typeof ResizeObserver === 'function') new ResizeObserver(updateControlsThrottled).observe(rail);
+    // ResizeObserver runs after layout. Reading the sizes in the next frame
+    // would force layout again if feed cards had just been appended.
+    if (typeof ResizeObserver === 'function') new ResizeObserver(updateControls).observe(rail);
     else { window.addEventListener('resize', updateControlsThrottled, { passive: true }); updateControls(); }
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountAll, { once: true });
@@ -10670,9 +10732,9 @@ function filterCat(cat, e) {
   isWatchlistMode = false;
   const scrollTrigger = document.getElementById('infiniteScrollTrigger');
   if (scrollTrigger) scrollTrigger.style.display = '';
-  document.querySelectorAll('.cat-tab').forEach(t => { t.classList.remove('active'); });
-  const tabs = document.querySelectorAll('.cat-tab');
-  tabs.forEach(t => { if (_mzTabCat(t) === cat) t.classList.add('active'); });
+  document.querySelectorAll('.cat-tab').forEach(t => {
+    t.classList.toggle('active', _mzTabCat(t) === cat);
+  });
   syncCatGroupTriggers();
   const h = document.getElementById('sectionHeading');
   if (h) h.textContent = CAT_HEADINGS[cat] || 'MOVIES';
@@ -10691,7 +10753,7 @@ function filterCat(cat, e) {
   if (OTT[cat]) updateOttHeading(cat);
   const sec = document.getElementById('movies-section');
   if (sec) sec.scrollIntoView({ behavior: isMzTVMode() ? 'auto' : 'smooth' });
-  loadMovies(cat);
+  return loadMovies(cat);
 }
  
 /*  ══════════════════════════════════════════════════════════════════════
@@ -12629,8 +12691,9 @@ function mzYieldToPaint() {
   if (!ul) return;
   let raf = 0;
 
+  const compactNav = window.matchMedia('(max-width: 1024px)');
   function place(el) {
-    if (!el) return;
+    if (!el || compactNav.matches) return;
     const box = ul.getBoundingClientRect();
     // Zero width means the row is display:none — phone and tablet widths.
     if (!box.width) return;
@@ -12653,7 +12716,9 @@ function mzYieldToPaint() {
   const rest = () => {
     const active = ul.querySelector('a.active');
     ul.querySelectorAll('a').forEach((l) => {
-      if (l === active) l.setAttribute('aria-current', 'page'); else l.removeAttribute('aria-current');
+      if (l === active) {
+        if (l.getAttribute('aria-current') !== 'page') l.setAttribute('aria-current', 'page');
+      } else if (l.hasAttribute('aria-current')) l.removeAttribute('aria-current');
     });
     place(active);
   };
@@ -12694,22 +12759,18 @@ function mzYieldToPaint() {
       about this pill. Watching the class attribute is what keeps them decoupled.
       place() only writes the <ul>'s own class when it is missing - that write is
       what used to feed straight back in here, once per frame. */
-  new MutationObserver(sync).observe(ul, { subtree: true, attributes: true, attributeFilter: ['class'] });
+  new MutationObserver(records => {
+    if (records.some(record => record.target !== ul)) sync();
+  }).observe(ul, { subtree: true, attributes: true, attributeFilter: ['class'] });
 
-  if (typeof ResizeObserver === 'function') new ResizeObserver(sync).observe(ul);
-  window.addEventListener('resize', sync, { passive: true });
-
-  /*  Re-measure once Outfit has loaded. It is wider than the sans-serif fallback,
-      so a pill sized during the fallback paint ends up a few px short on every
-      link and never corrects itself.
-      `loadingdone`, not `document.fonts.ready`: Blink's ready getter synchronously
-      updates style AND layout whenever the promise has already settled, so merely
-      touching it here flushed the whole document mid-script (51-74 ms of forced
-      style in throttled TV/phone load traces). The event fires at the same moment
-      ready would settle for a pending font; when Outfit was already in, the
-      sync() below measures with it anyway. */
+  if (typeof ResizeObserver === 'function') {
+    // The first delivery already has the nav and active link dimensions.
+    new ResizeObserver(rest).observe(ul);
+  } else {
+    window.addEventListener('resize', sync, { passive: true });
+    sync();
+  }
   if (document.fonts) document.fonts.addEventListener('loadingdone', sync);
-  sync();
 })();
 
 /*  ── Search shortcut ──────────────────────────────────────────────────────
@@ -13524,12 +13585,8 @@ init();
 
   // Open a continue watching movie
   window.openCWMovie = function(id, mediaType, activationEvent) {
-    /*  A Continue Watching card is a RESUME control — it carries a play icon and a
-     *  progress bar — so it starts playback instead of stopping at the detail modal.
-     *  The flag is consumed by openModal once the title's details have loaded and
-     *  the play button exists; doing it here would race the fetch. */
-    window._mzAutoPlayOnOpen = true;
-    if (typeof openModal === 'function') openModal(id, mediaType, activationEvent);
+    // Scope the resume request to this activation, including while details load.
+    if (typeof openModal === 'function') openModal(id, mediaType, activationEvent, true);
   };
 
   // Save the running session's progress before the tab is torn down.

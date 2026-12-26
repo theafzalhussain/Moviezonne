@@ -28,8 +28,10 @@ function officialHindiTrailers(details, movieId) {
   return matches.sort((a, b) => b.rank - a.rank).map(item => item.video);
 }
 
-async function openModal(id, type = 'movie', activationEvent) {
+async function openModal(id, type = 'movie', activationEvent, resume = false) {
   if (!claimExplicitDetailActivation(activationEvent)) return;
+  // A new trusted open ends the previous title's duplicate-close guard.
+  _mzModalClosing = false;
   // Add hash to URL to behave like a separate page
   window.history.pushState({ watchPage: true }, '', '#watch-' + type + '-' + id);
   if (isMzTV()) lastFocusedElement = document.activeElement;
@@ -57,6 +59,7 @@ async function openModal(id, type = 'movie', activationEvent) {
   
   // The card is already on screen. Allow saving it even if the detail API is slow.
   const generation = ++modalGeneration;
+  cancelPlayerTimers();
   // A previous movie's trailer must not be playable while this title loads.
   if (activeTrailerStopper) {
     activeTrailerStopper();
@@ -112,7 +115,7 @@ async function openModal(id, type = 'movie', activationEvent) {
   // goes first and gets the idle connection. preconnectPlayerHosts used to run
   // ahead of it with a limit of 6, meaning six speculative DNS+TCP+TLS
   // handshakes were opened before the one host that mattered — competing with
-  // the TMDB detail fetch, the backdrop image and the prewarm iframe for the
+  // the TMDB detail fetch, the backdrop image for the
   // same connection budget on a phone.
   //
   // Two fallbacks are kept warm because the realistic failure mode is the user
@@ -228,12 +231,14 @@ async function openModal(id, type = 'movie', activationEvent) {
         imageWrapper.appendChild(tc);
  
         let trailerTimeout;
+        let trailerIsPlaying = false;
         let ytErrHandler = null;
 
         const playTrailer = () => {
-            if (!tc) return;
+            if (!tc.isConnected || generation !== modalGeneration) return;
+            trailerIsPlaying = true;
             tc.style.display = 'block';
-            setTimeout(() => { tc.style.opacity = '1'; }, 50);
+            trailerTimeout = setTimeout(() => { tc.style.opacity = '1'; }, 50);
             // Hide the play button while the trailer is actually playing
             if (trailerIndicator) trailerIndicator.classList.add('is-hidden');
             // Hide only the meta section (cast, genres, crew, production) when trailer plays
@@ -295,8 +300,10 @@ async function openModal(id, type = 'movie', activationEvent) {
                       ytFrame.src = getYTUrl(trailerKey);
                     }
                   } else {
-                    tc.style.opacity = '0';
-                    setTimeout(() => { if (tc && tc.parentNode) tc.remove(); }, 400);
+                    stopTrailer();
+                    tc.remove();
+                    if (trailerIndicator) trailerIndicator.remove();
+                    eventContainer.onclick = null;
                   }
                 }
               } catch(err) {}
@@ -328,6 +335,7 @@ async function openModal(id, type = 'movie', activationEvent) {
         };
 
         const stopTrailer = () => {
+            trailerIsPlaying = false;
             clearTimeout(trailerTimeout);
             // Bring the play button back when the trailer stops/pauses
             if (trailerIndicator) trailerIndicator.classList.remove('is-hidden');
@@ -337,7 +345,8 @@ async function openModal(id, type = 'movie', activationEvent) {
             }
             if (tc) {
                 tc.style.opacity = '0';
-                setTimeout(() => { if(tc) { tc.style.display = 'none'; tc.innerHTML = ''; } }, 400);
+                tc.innerHTML = '';
+                tc.style.display = 'none';
             }
             // Show meta section back when trailer stops
             const modalMeta = document.getElementById('modalMeta');
@@ -347,42 +356,11 @@ async function openModal(id, type = 'movie', activationEvent) {
         };
         activeTrailerStopper = stopTrailer; // Register the stopper
 
-        // Device-aware interaction: Click for mobile, Hover for desktop
-        if (isMobile || isTouchOnly) {
-            let trailerIsPlaying = false;
-            eventContainer.onclick = (e) => {
-                // Stop if the click was on any interactive element (buttons, links, selects, etc.)
-                if (e.target.closest('button, a, select, input')) return;
-                
-                if (!trailerIsPlaying) {
-                    playTrailer();
-                    trailerIsPlaying = true;
-                } else {
-                    stopTrailer();
-                    trailerIsPlaying = false;
-                }
-            };
-        } else { // Desktop: click-to-play only (hover-play disabled as requested)
-            let trailerIsPlaying = false; // Keep track of state
-
-            // Hover no longer auto-plays the trailer. The thumbnail stays put and
-            // only the play indicator gently reacts, so nothing starts until the
-            // user actually clicks.
-
-            // Click to toggle play/stop
-            eventContainer.onclick = (e) => {
-                // Ignore clicks on buttons inside the container
-                if (e.target.closest('button, a, select, input')) return;
-
-                if (!trailerIsPlaying) {
-                    playTrailer();
-                    trailerIsPlaying = true;
-                } else {
-                    stopTrailer();
-                    trailerIsPlaying = false;
-                }
-            };
-        }
+        eventContainer.onclick = (e) => {
+          if (e.target.closest('button, a, select, input')) return;
+          if (trailerIsPlaying) stopTrailer();
+          else playTrailer();
+        };
       }
     }
     const titleEl = document.getElementById('modalTitle');
@@ -478,54 +456,21 @@ async function openModal(id, type = 'movie', activationEvent) {
     const pb = document.getElementById('playBigBtn');
     if (pb) pb.addEventListener('click', playMovie);
 
-    /*  Resume path: a Continue Watching card sets _mzAutoPlayOnOpen, and this is the
-     *  first point at which playback can actually start — the details are loaded, so
-     *  the runtime and (for a series) the saved season/episode are known, which is
-     *  exactly what the watch session and the resume offset need. One-shot: cleared
-     *  immediately so a later modal opened normally does not auto-play. */
-    if (window._mzAutoPlayOnOpen) {
-      window._mzAutoPlayOnOpen = false;
-      setTimeout(() => { try { playMovie(); } catch (e) {} }, 0);
+    // Resume belongs to this one Continue Watching activation. Closing a slow
+    // detail request must never arm playback for the next ordinary card.
+    if (resume === true) {
+      setTimeout(() => {
+        if (generation === modalGeneration && currentModalMovie === details &&
+            overlay.classList.contains('open') && !embedEl.querySelector('#playerFrame')) playMovie();
+      }, 0);
     }
 
-    // ⚡ INSTANT PLAY: stream ko background me abhi resolve karna shuru kar do
-    // (anime ke liye pehle AniList id, taaki double-load na ho)
-    try {
-      if (isAnimeContent(details)) {
-        const sel0 = currentEpisodeSelection();
-        const known = getAnilistIdSync(details, sel0.s);
-        if (known === null) {
-          resolveAnilistId(details, sel0.s)
-            .then(() => { if (currentModalMovie && currentModalMovie.id === details.id) prewarmPlayer(details.id, type); })
-            .catch(() => prewarmPlayer(details.id, type));
-        } else {
-          schedulePlayerPrewarm(details.id, type, 120);
-        }
-      } else {
-        schedulePlayerPrewarm(details.id, type, 120);
-      }
-    } catch(e){}
-
-    // Play button par hover/focus/touch hote hi prewarm pakka kar do
-    try {
-      if (pb) {
-        ['mouseenter', 'focus', 'touchstart'].forEach(evt => {
-          pb.addEventListener(evt, () => prewarmPlayer(details.id, type), { passive: true });
-        });
-      }
-      if (!window._mzPlayHoverBound) {
-        window._mzPlayHoverBound = true;
-        const mainPlayBtn = document.querySelector('.modal-actions .btn-play');
-        if (mainPlayBtn) {
-          ['mouseenter', 'focus', 'touchstart'].forEach(evt => {
-            mainPlayBtn.addEventListener(evt, () => {
-              // Handler ek hi baar bind hota hai, isliye current movie hi use karo
-              if (currentModalMovie) prewarmPlayer(currentModalMovie.id, currentModalMovie.media_type || 'movie');
-            }, { passive: true });
-          });
-        }
-      }
-    } catch(e){}
+    // Resolve metadata only. Provider scripts can ignore autoplay=0, so never
+    // load an embed in a hidden iframe, even on hover, focus or touchstart.
+    if (isAnimeContent(details)) {
+      const sel = currentEpisodeSelection();
+      if (getAnilistIdSync(details, sel.s) === null) resolveAnilistId(details, sel.s).catch(() => {});
+    }
     try { setSelectedLang(getSelectedLang()); } catch(e) {}
     try { setSelectedQuality(getSelectedQuality()); } catch(e) {}
     
@@ -792,7 +737,6 @@ function closeModal(fromPopstate) {
   if (typeof _mzStopWatchSession === 'function') { try { _mzStopWatchSession(); } catch (e) {} }
   const embedEl = document.getElementById('videoEmbed');
   if (embedEl) {
-    destroyPrewarm();
     clearSignalWatch();
     embedEl.innerHTML = '';
     embedEl.classList.remove('fullscreen-mode');
@@ -805,8 +749,7 @@ function closeModal(fromPopstate) {
   const relSec = document.getElementById('relatedMoviesSection');
   if (relSec) relSec.style.display = 'none';
   
-  // Cancel any running auto-retry timer
-  if (window._mzRetryTimer) { clearTimeout(window._mzRetryTimer); window._mzRetryTimer = null; }
+  cancelPlayerTimers();
   
   // Clean up URL hash
   if (window.location.hash.startsWith('#watch-')) {
@@ -1285,7 +1228,7 @@ function ensureAnilistThenReload(m, season, srcIdx, lang, quality, type) {
     anilistLookupInFlight = false;
     if (!anilistId) return;
     // Sirf tab reload karo jab user usi title par aur usi anime server par hai
-    if (!currentModalMovie || currentModalMovie.id !== m.id) return;
+    if (currentModalMovie !== m || !document.getElementById('playerFrame')) return;
     if (currentSourceIdx !== srcIdx) return;
     loadPlayer(m.id, srcIdx, lang, quality, type);
   }).catch(() => { anilistLookupInFlight = false; });
@@ -1300,9 +1243,7 @@ function ensureAnilistThenReload(m, season, srcIdx, lang, quality, type) {
  *  The server is marked with toon: true in playerSources. toon-resolver.js has
  *  the full story. Its frame loads our own /api/toon/embed: the Toon Hindi
  *  player, a source bar (Hindi libraries first, then backups) over the actual
- *  player. The URL is the same string whether or not the title was ever looked
- *  up, so prewarm matching (takePrewarmedFrame compares URLs as strings) keeps
- *  working, and the warm-up copy (autoplay=0) only looks the title up.
+ *  player. Only the visible player can report a missing title.
  *
  *  NOTHING HERE MOVES THE VIEWER TO ANOTHER SERVER. That was the reported bug:
  *  tap Toon Hindi on a cartoon AnimeSalt lacked, get "Toon Hindi doesn't have
@@ -1329,24 +1270,16 @@ function toonKnownMissing(m) {
   const keys = toonMissingKeys(m);
   return _mzToonMissing.has(keys[0]) || _mzToonMissing.has(keys[1]);
 }
-/** The Toon Hindi frame a message came from: 'live', 'warm' or null. */
-function toonFrameOf(event) {
-  const live = document.getElementById('playerFrame');
-  if (live && event.source === live.contentWindow) return 'live';
-  const warm = document.getElementById('mzPrewarmFrame');
-  if (warm && event.source === warm.contentWindow) return 'warm';
-  return null;
-}
 let _mzToonBackupToast = '';
 window.addEventListener('message', (event) => {
   const d = event.data;
   if (!d || typeof d !== 'object' || (d.type !== 'mz-toon:unavailable' && d.type !== 'mz-toon:playing')) return;
-  const from = toonFrameOf(event);
-  if (!from) return;
+  const live = document.getElementById('playerFrame');
+  if (!live || event.source !== live.contentWindow) return;
   const m = currentModalMovie;
   const idx = playerSources.findIndex((s) => s.toon);
   if (!m || idx === -1) return;
-  const onScreen = from === 'live' && currentSourceIdx === idx;
+  const onScreen = currentSourceIdx === idx;
 
   if (d.type === 'mz-toon:playing') {
     /*  A backup the viewer did not pick inside the player: say why once per
@@ -1384,9 +1317,7 @@ const playerSources = [
    *    Jujutsu Kaisen S1E1 1080p (anime plays on the plain TMDB route)
    *
    *  TMDB routes only, anime included: VidRift serves anime as TV, so no AniList
-   *  lookup (and no reload when it resolves) is needed. `autoplay=1` is ignored by
-   *  the player (its default is muted autoplay) and exists so warmUrlVariant can
-   *  flip it to `autoplay=0` for a hidden warm-up frame.
+   *  lookup (and no reload when it resolves) is needed.
    *
    *  `signal`: a working VidRift player posts vidrift:* messages within ~1s of
    *  booting; a title it cannot serve (e.g. HTTP 451 "This title is not
@@ -1545,13 +1476,7 @@ const playerSources = [
    *    - It answers inside an iframe only; a direct hit 404s. The warm-up path
    *      fetches with `mode: 'no-cors'`, where a 404 resolves as an opaque
    *      response, so it never mistakes that 404 for a dead host and demotes it.
-   *      The two frames that do get built (prewarm + loadPlayer) are real iframes.
-   *    - A `sandbox` attribute on the frame — or on any ancestor frame — makes it
-   *      refuse to play. Neither frame sets one, and nothing must start.
-   *
-   *  `autoplay=true` is the only query parameter it takes (verified: `st`, `srv`
-   *  and `ad` are all ignored from the query string), and warmUrlVariant flips it
-   *  to false on warm-ups, so a prewarm can never start audio in a hidden frame.
+   *    - A sandboxed player frame refuses playback.
    *  Movie and episode share the vidsrc.buzz origin, so a series never pays a cold
    *  handshake the movie probe already warmed. */
   // { name: 'MultiAudio 4K', dubbed: true, is4K: true, url: (id, lang, type, s, e) => {
@@ -1601,8 +1526,6 @@ const playerSources = [
    *  hand, a slow load is never switched away from (loadPlayer's _mzStayPut).
    *  `patience`: the first load of our own page is fast, but a cold Worker plus
    *  a slow network should not trip the app's 5-6s load timeout.
-   *  `autoplay=1`: warmUrlVariant turns it into autoplay=0 for the hidden
-   *  warm-up frame, where the page only looks the title up and plays nothing.
    *  `hosts`: where the inner frames end up, so they are warmed like every
    *  other provider.
    *
@@ -1700,7 +1623,9 @@ function renderLanguageButtons(spokenLangs) {
       resetTriedSources();
       const pool = candidateSourceIdxs(lang, currentModalMovie);
       const targetSrcIdx = pool.includes(currentSourceIdx) ? currentSourceIdx : rankSourceIdxs(pool)[0];
-      loadPlayer(currentModalMovie.id, targetSrcIdx, lang, getSelectedQuality(), currentModalMovie.media_type);
+      if (document.getElementById('playerFrame')) {
+        loadPlayer(currentModalMovie.id, targetSrcIdx, lang, getSelectedQuality(), currentModalMovie.media_type);
+      }
       const cfg = LANG_CONFIG[lang] || {};
       showToast(` ${cfg.flag||''} ${cfg.name||lang} Audio${DUBBED_LANGS.includes(lang)?' |  Multi-Audio activated':''}`);
     });
@@ -1783,31 +1708,11 @@ function renderExternalSources(id, srcIdx, lang) {
 
   const srcButtons = ext.querySelectorAll('.player-chip--source');
   srcButtons.forEach(btn => {
-    /*  ⚡ Warm the server the user is about to pick.
-     *
-     *  This used to listen on mouseenter and focus only, which means it did
-     *  nothing at all on a phone or tablet — there is no hover there, so every
-     *  server switch on touch paid the full DNS + TCP + TLS + provider-document
-     *  cost after the tap. That is most of the wait users feel when they try a
-     *  different server.
-     *
-     *  pointerdown/touchstart fire while the finger is still down, ~100-300ms
-     *  before click, and they run the LIGHT path: preconnect plus the provider
-     *  document into the HTTP cache. No iframe, so nothing can start media in the
-     *  background and a mistaken tap costs one cached document.
-     *
-     *  The heavy path (hidden prewarm frame) stays on hover/focus, where there is
-     *  a real signal of intent and a desktop or TV to afford it. prewarmPlayer()
-     *  also refuses once #playerFrame exists — which is exactly the switch-while-
-     *  watching case — so the light path is what carries that scenario, and it
-     *  now runs there too.
-     */
-    const warmThis = (event) => {
+    // Cache the document as inert bytes. Never execute a provider on focus.
+    const warmThis = () => {
       const idx = parseInt(btn.getAttribute('data-srcidx') || '0', 10);
       const type = currentModalMovie ? (currentModalMovie.media_type || 'movie') : 'movie';
       try { warmEmbedUrl(buildPlayerUrl(id, type, idx), playerSources[idx] && playerSources[idx].name); } catch (e) {}
-      const kind = event && event.type;
-      if (kind === 'mouseenter' || kind === 'focus') prewarmPlayer(id, type, idx);
     };
     ['mouseenter', 'focus', 'pointerdown', 'touchstart']
       .forEach(evt => btn.addEventListener(evt, warmThis, { passive: true }));
@@ -2199,11 +2104,7 @@ function playNextEpisode() {
 }
  
 /* ══════════════════════════════════════════════════════════════
-   INSTANT PLAY ENGINE (Zero-wait playback)
-   1. Provider host preconnect (DNS + TLS handshake pehle se ready)
-   2. Hidden prewarm iframe — stream background me resolve ho jata hai
-      jab user description/servers dekh raha hota hai
-   3. Play dabate hi wahi ready frame reveal hota hai (naya load nahi)
+   Prepare connections without starting a player.
    ══════════════════════════════════════════════════════════════ */
 /*  Every provider origin the player can actually navigate to, derived from
  *  playerSources instead of written out by hand.
@@ -2250,7 +2151,6 @@ function playerHostOrigins() {
 }
 
 const _mzPreconnected = new Set();
-let _mzPrewarm = null;
 
 function preconnectHost(origin) {
   if (!origin || _mzPreconnected.has(origin)) return;
@@ -2326,13 +2226,6 @@ function currentEpisodeSelection() {
  *  Seconds to start playback at for a given title, read straight out of the
  *  Continue Watching entry. Zero when there is nothing worth resuming.
  *
- *  This exists as ONE function on purpose. loadPlayer() and prewarmPlayer() both
- *  build their URL through the same source builders, and takePrewarmedFrame()
- *  decides whether a prewarmed iframe is reusable by comparing the two URLs as
- *  STRINGS (`st.realUrl !== src`). If the offset were computed independently in
- *  each path, a one-second drift between them would silently disable prewarming
- *  and nobody would notice — the player would just get slower.
- *
  *  Only `positionSec` is used, never `watchedSec`. They are different things: for a
  *  provider that reports its playhead, positionSec is where the viewer actually is;
  *  watchedSec is how long the tab was open and focused, which is a fine progress
@@ -2358,14 +2251,6 @@ function buildPlayerUrl(id, type, srcIdx, lang) {
   try {
     return playerSources[srcIdx].url(id, lang || getSelectedLang(), type, sel.s, sel.e);
   } catch (e) { return null; }
-}
-
-function destroyPrewarm() {
-  if (_mzPrewarm && _mzPrewarm.iframe && _mzPrewarm.iframe.parentNode) {
-    try { _mzPrewarm.iframe.src = 'about:blank'; } catch (e) {}
-    try { _mzPrewarm.iframe.parentNode.removeChild(_mzPrewarm.iframe); } catch (e) {}
-  }
-  _mzPrewarm = null;
 }
 
 const _mzWarmedDocs = new Set();
@@ -2426,114 +2311,6 @@ function warmPlayerConnection(id, type) {
   if (!id) return;
   const idx = effectiveSourceIdx();
   warmEmbedUrl(buildPlayerUrl(id, type, idx), playerSources[idx] && playerSources[idx].name);
-}
-
-/**
- * Warm the selected provider connection without creating a browsing context.
- * The real iframe is created only by loadPlayer(), following an explicit play.
- */
-function warmUrlVariant(url) {
-  // Autoplay params ko warmup ke liye off kar do (param ka exact casing preserve).
-  return url.replace(/([?&])(autoplay|autoPlay|autoplayNextEpisode|autoplaynextepisode)=true/g,
-    (m, sep, key) => sep + key + '=false')
-    /*  Numeric form (OmniPlay / VidRift): `autoplay=0` is that player's only
-     *  "do not start" switch, so a hidden warm-up frame must carry it. */
-    .replace(/([?&])autoplay=1(?=&|$)/g, (m, sep) => sep + 'autoplay=0');
-}
-
-/**
- * INSTANT PLAY: modal khulne par provider ko ek hidden frame me load kar deta hai,
- * lekin autoplay OFF ke saath ? isliye Chrome ka "background media paused to save
- * power" abort nahi aata. Play dabane par usi frame ko real stream URL par navigate
- * kiya jata hai: DNS/TLS, provider JS/CSS sab cached hote hain, to playback jaldi shuru.
- */
-/*  ── WHO CAN AFFORD A SPECULATIVE SECOND BROWSING CONTEXT ──────────────────
- *  prewarmPlayer() below does not merely open a socket — it attaches a live
- *  iframe pointing at a third-party player document, which pulls that provider's
- *  HTML, JS and CSS and usually an ad/resolver chain behind it, all before the
- *  viewer has pressed Play. On a fast device that is the trade the "instant play"
- *  design intends and it pays off.
- *
- *  It was guarded only by isDataSaver() and "a real player already exists", so
- *  the weakest hardware in the fleet was paying the largest speculative cost:
- *
- *  - On a TV this is the worst thing on the page. It is a whole extra document on
- *    a CPU already several times slower than a phone's, held at opacity:0.001
- *    rather than display:none (deliberately, so the frame is not throttled) which
- *    means it is also composited on every frame. And it is not even click-gated
- *    there: tv-mode.js synthesises a mouseover after ~650-900ms of D-pad rest on a
- *    card, so merely leaving the highlight on a tile started a provider load.
- *  - On a 2-core / 2GB phone the parse and execute of the provider's bundle lands
- *    on the same main thread the modal is still settling on, which is precisely
- *    the interaction the user is waiting on.
- *
- *  Nothing is lost by declining: playMovie() builds the real frame on demand, and
- *  warmEmbedUrl above still runs for every device, so the DNS/TLS handshake to
- *  the chosen provider is warmed regardless. Only the speculative document fetch
- *  is skipped — the cheap half of the optimisation is kept everywhere, and only
- *  the expensive half is means-tested. */
-function canAffordPrewarmFrame() {
-  if (isDataSaver()) return false;   // save-data, 2g, slow-2g
-  if (isMzTV()) return false;        // weakest CPU, and triggered by focus rest
-  if (mzLowTier) return false;       // <=2 cores / <=2GB / TV UA / 2g
-  return true;
-}
-
-function prewarmPlayer(id, type, srcIdxOverride) {
-  if (!id || isDataSaver() || document.getElementById('playerFrame')) return;
-  const embedEl = document.getElementById('videoEmbed');
-  if (!embedEl) return;
-  const idx = (typeof srcIdxOverride === 'number') ? srcIdxOverride : effectiveSourceIdx();
-  if (playerSources[idx]?.signal && type === 'movie') return;
-  const realUrl = buildPlayerUrl(id, type, idx);
-  if (!realUrl) return;
-  warmEmbedUrl(realUrl, playerSources[idx] && playerSources[idx].name);
-  /*  The split point, and it matters which side of warmEmbedUrl it sits on.
-   *  Above, every device — TV and low-tier phone included — has already warmed
-   *  DNS/TLS to the chosen provider, which is the cheap half of "instant play".
-   *  Only the speculative document fetch below is means-tested. Declining before
-   *  warmEmbedUrl would have taken that free win away from exactly the devices
-   *  this guard exists to protect. */
-  if (playerSources[idx]?.nexus || playerSources[idx]?.s3 || !canAffordPrewarmFrame()) return;
-  if (_mzPrewarm && _mzPrewarm.realUrl === realUrl && _mzPrewarm.iframe && _mzPrewarm.iframe.parentNode) return;
-
-  destroyPrewarm();
-  const frame = document.createElement('iframe');
-  frame.className = 'mz-prewarm-frame';
-  frame.id = 'mzPrewarmFrame';
-  frame.tabIndex = -1;
-  frame.setAttribute('aria-hidden', 'true');
-  frame.setAttribute('title', 'Preparing stream');
-  frame.setAttribute('frameborder', '0');
-  frame.setAttribute('scrolling', 'no');
-  frame.setAttribute('referrerpolicy', 'no-referrer');
-  frame.setAttribute('allow', 'encrypted-media'); // autoplay delegate NAHI
-  frame.setAttribute('loading', 'eager');
-  frame.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0;opacity:0.001;pointer-events:none;z-index:0;';
-
-  const state = { realUrl: realUrl, iframe: frame, loaded: false, srcIdx: idx, id: id, type: type, startedAt: Date.now() };
-  frame.addEventListener('load', () => { state.loaded = true; });
-  try {
-    if (getComputedStyle(embedEl).position === 'static') embedEl.style.position = 'relative';
-  } catch (e) {}
-  embedEl.appendChild(frame);
-  frame.src = warmUrlVariant(realUrl);
-  _mzPrewarm = state;
-}
-
-/** Prewarmed frame ko claim karta hai agar wahi stream URL match kare */
-function takePrewarmedFrame(embedEl, src) {
-  const st = _mzPrewarm;
-  if (!st || !src || st.realUrl !== src) return null;
-  if (!st.iframe || st.iframe.parentNode !== embedEl) return null;
-  _mzPrewarm = null;
-  return st;
-}
-
-/** Modal khulte hi (ya Play button hover par) playback ready karna */
-function schedulePlayerPrewarm(id, type, delay) {
-  if (window._mzPrewarmTimer) clearTimeout(window._mzPrewarmTimer);
-  window._mzPrewarmTimer = setTimeout(() => prewarmPlayer(id, type), typeof delay === 'number' ? delay : 120);
 }
 
 /*  ── PROVIDER HANDSHAKE WATCHDOG ───────────────────────────────────────────
@@ -2634,6 +2411,9 @@ async function nexusIsLimited() {
 }
 
 function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
+  // Ignore late work for a page that has closed or changed titles.
+  if (!document.getElementById('modal-overlay')?.classList.contains('open') ||
+      (currentModalMovie && Number(currentModalMovie.id) !== Number(id))) return;
   // Stop trailer instantly when movie starts playing
   if (activeTrailerStopper) activeTrailerStopper();
   // A new player supersedes any handshake still pending for the previous one.
@@ -2684,45 +2464,29 @@ function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
     try { localStorage.setItem('mz_progress_' + id, JSON.stringify({ season: parseInt(s), episode: parseInt(e) })); } catch (_) {}
   }
 
-  // ── INSTANT PLAY: agar yahi stream pehle se prewarm ho chuki hai to
-  //    naya load karne ki zarurat nahi — sirf usi ready frame ko reveal karo
-  const preState = takePrewarmedFrame(embedEl, src);
-  const reusable = preState ? preState.iframe : null;
-  // Warm frame ko real (autoplay) URL par navigate karna padta hai, to loader dikhega.
-  const preAlreadyLoaded = false;
+  // Detach the previous player before starting the new one.
+  embedEl.innerHTML = '';
 
-  if (reusable) {
-    // Placeholder/loader hatao, prewarm frame ko waise hi rehne do (reparent = reload)
-    Array.prototype.slice.call(embedEl.childNodes).forEach(n => { if (n !== reusable) embedEl.removeChild(n); });
-  } else {
-    destroyPrewarm();
-    // Clear previous player instantly to prevent background audio/lag
-    embedEl.innerHTML = '';
-  }
-  
   // Cancel any running auto-retry timer
   if (window._mzRetryTimer) { clearTimeout(window._mzRetryTimer); window._mzRetryTimer = null; }
  
   // Add Optimized Loading Spinner with server info
   const isDubServer = playerSources[srcIdx].dubbed;
-  let loader = null;
-  if (!preAlreadyLoaded) {
-    loader = document.createElement('div');
-    loader.className = 'player-loader';
-    loader.id = 'mzPlayerLoader';
-    loader.innerHTML = `
-      <div class="player-spinner"></div>
-      <div style="color:var(--gold); margin-top:15px; font-weight:600; font-size:0.9rem;">
-        ${reusable ? 'Almost ready...' : (isDubServer ? 'Loading Hindi Dubbed Stream...' : 'Loading Stream...')}
-      </div>
-      <div style="color:rgba(255,255,255,0.4); margin-top:6px; font-size:0.75rem;">
-        Server: ${escapeHTML(playerSources[srcIdx].name)} ${isDubServer ? '• Dubbed' : ''}
-      </div>
-    `;
-    embedEl.appendChild(loader);
-  }
- 
-  const iframe = reusable || document.createElement('iframe');
+  const loader = document.createElement('div');
+  loader.className = 'player-loader';
+  loader.id = 'mzPlayerLoader';
+  loader.innerHTML = `
+    <div class="player-spinner"></div>
+    <div style="color:var(--gold); margin-top:15px; font-weight:600; font-size:0.9rem;">
+      ${isDubServer ? 'Loading Hindi Dubbed Stream...' : 'Loading Stream...'}
+    </div>
+    <div style="color:rgba(255,255,255,0.4); margin-top:6px; font-size:0.75rem;">
+      Server: ${escapeHTML(playerSources[srcIdx].name)} ${isDubServer ? '• Dubbed' : ''}
+    </div>
+  `;
+  embedEl.appendChild(loader);
+
+  const iframe = document.createElement('iframe');
   iframe.id = 'playerFrame';
   iframe.style.cssText = 'width: 100%; height: 100%; border: none; background: transparent; position: relative; z-index: 1; transform: translateZ(0);';
   iframe.style.opacity = '1';
@@ -2746,7 +2510,7 @@ function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
   iframe.setAttribute('referrerpolicy', frameReferrerPolicy(src));
   iframe.setAttribute('fetchpriority', 'high');
   iframe.setAttribute('loading', 'eager');
-  if (!reusable) embedEl.appendChild(iframe);
+  embedEl.appendChild(iframe);
   /*  Handshake watch is armed BEFORE navigation starts, so a provider message
    *  posted ahead of `load` (VidRift posts at ~0.6s) still counts. */
   const _mzSource = playerSources[srcIdx];
@@ -2814,7 +2578,7 @@ function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
   }
 
   // -- AUTO-RETRY SYSTEM: If server doesn't load in time, try next dubbed server --
-  let hasLoaded = preAlreadyLoaded;
+  let hasLoaded = false;
   const _mzSrcName = playerSources[srcIdx].name;
   const _mzStartedAt = Date.now();
   _mzTriedSources.add(_mzSrcName);
@@ -2854,9 +2618,6 @@ function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
     switchServer();
   };
 
-  // Prewarm frame pehle hi load ho chuka tha — loader hi mat dikhao
-  if (preAlreadyLoaded && loader && loader.parentNode) loader.remove();
-
   // Timeout-based auto-retry. The wait now follows this server's own measured
   // history instead of a flat 5 s, so a provider that normally answers in
   // ~1.2 s is abandoned in ~2.6 s rather than holding the user for five.
@@ -2865,7 +2626,7 @@ function loadPlayer(id, srcIdx, lang, quality, type = 'movie', opts) {
      *  (Toon Hindi resolves the title before redirecting) gets that time on top
      *  of its measured history. Only servers that declare it are affected. */
     const base = Math.max(adaptivePlayerTimeout(_mzSrcName), _mzSource.patience || 0);
-    const retryAfter = Math.max(MZ_PH_MIN_TIMEOUT, reusable ? base - 800 : base);
+    const retryAfter = Math.max(MZ_PH_MIN_TIMEOUT, base);
     window._mzRetryTimer = setTimeout(() => {
       if (!isCurrentFrame()) return;
       if (!hasLoaded && _mzStayPut) {
@@ -2992,11 +2753,20 @@ function autoRetryNextServer(id, currentIdx, lang, quality, type, opts) {
 let _tryAllRunning = false;
 let _tryAllCancelled = false;
 
+function cancelPlayerTimers() {
+  clearTimeout(window._mzRetryTimer);
+  clearTimeout(window._mzTryAllTimer);
+  window._mzRetryTimer = window._mzTryAllTimer = null;
+  _tryAllRunning = false;
+  _tryAllCancelled = true;
+}
+
 function tryAllDubbedServers() {
   if (!currentModalMovie) return;
   
   if (_tryAllRunning) {
     // Cancel if already running
+    clearTimeout(window._mzTryAllTimer);
     _tryAllCancelled = true;
     _tryAllRunning = false;
     const btn = document.getElementById('tryAllBtn');
@@ -3032,7 +2802,9 @@ function tryAllDubbedServers() {
   const btn = document.getElementById('tryAllBtn');
   let currentTryIdx = 0;
   
+  const generation = modalGeneration;
   function tryNext() {
+    if (generation !== modalGeneration) return;
     if (_tryAllCancelled || currentTryIdx >= dubbedIndices.length) {
       _tryAllRunning = false;
       if (btn) btn.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg><span style="font-size:12px; font-weight:700;">Try All Dubbed Servers</span>';

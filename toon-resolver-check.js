@@ -414,22 +414,21 @@ const ABYSS = 'https://abyssplayer.com/29pJ-4F4A';
     vm.runInContext(client.slice(start, end) + '\nthis.__s = playerSources;', sb);
     return sb.__s;
   };
-  await check('the client server is the LAST entry, so no existing server changes index', () => {
+  await check('Toon keeps its saved server index and appears last in the displayed order', () => {
     const srcs = evalSources(null);
-    assert.strictEqual(srcs[srcs.length - 1].name, 'Anime/Toon Hindi');
+    assert.strictEqual(srcs[10].name, 'Anime/Toon Hindi');
+    assert.strictEqual(srcs[11].name, 'Hindi Dub 4K');
+    const orderStart = client.indexOf('const order = [', client.indexOf('function renderExternalSources('));
+    const order = vm.runInNewContext(client.slice(orderStart, client.indexOf('];', orderStart) + 2) + 'order');
+    assert.strictEqual(order.length, srcs.length);
+    assert.strictEqual(order[order.length - 1], 'Anime/Toon Hindi');
     assert.strictEqual(srcs.filter((s) => s.toon).length, 1, 'exactly one toon server');
   });
-  await check('it plays through the same-origin embed route, for films and episodes; the warm-up copy cannot play', () => {
+  await check('it plays through the same-origin embed route, for films and episodes without a hidden player', () => {
     const s = evalSources(null).find((x) => x.toon);
     assert.strictEqual(s.url(31910, 'hi', 'tv', '16', '2'), 'https://moviezone.dev/api/toon/embed?type=tv&id=31910&s=16&e=2&autoplay=1');
     assert.strictEqual(s.url(372058, 'hi', 'movie', '1', '1'), 'https://moviezone.dev/api/toon/embed?type=movie&id=372058&autoplay=1');
-    const w = client.indexOf('function warmUrlVariant(url) {');
-    const tail = /\r?\n\}\r?\n/.exec(client.slice(w));
-    const warmFn = client.slice(w, w + tail.index + tail[0].length);
-    const sb = {};
-    vm.createContext(sb);
-    vm.runInContext(warmFn + '\nthis.__w = warmUrlVariant;', sb);
-    assert.strictEqual(sb.__w(s.url(372058, 'hi', 'movie', '1', '1')), 'https://moviezone.dev/api/toon/embed?type=movie&id=372058&autoplay=0');
+    assert.doesNotMatch(client, /mzPrewarmFrame|takePrewarmedFrame/);
     assert.deepStrictEqual(Array.from(s.hosts).sort(), ['https://abyssplayer.com', 'https://embed.vidrift.net',
       'https://player.abyssplayer.com', 'https://ravok.buzz', 'https://vidnest.fun']);
   });

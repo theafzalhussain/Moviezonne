@@ -604,22 +604,20 @@ it('server switching is warmed on touch, not only on hover', () => {
     'the light warm path (preconnect + provider document) is gone from the chip handler');
 });
 
-/*  prewarmPlayer() deliberately refuses to build a hidden frame once #playerFrame
- *  exists, which is exactly the "switch server while watching" case. If the chip
- *  handler only called prewarmPlayer, that case would warm nothing. */
-it('switching while something is already playing still warms the next server', () => {
-  assert.ok(/if \(!id \|\| isDataSaver\(\) \|\| document\.getElementById\('playerFrame'\)\) return;/.test(src),
-    'prewarmPlayer no longer bails while a player is open — the assumption below changed');
-  const at = src.indexOf('const warmThis = (event) =>');
-  assert.ok(at !== -1, 'the chip warm handler was renamed');
-  const handler = src.slice(at, src.indexOf('};', at));
-  const lightAt = handler.indexOf('warmEmbedUrl');
-  const heavyAt = handler.indexOf('prewarmPlayer');
-  assert.ok(lightAt !== -1 && heavyAt !== -1, 'the handler lost one of its two warm paths');
-  assert.ok(lightAt < heavyAt,
-    'the light path must run first so it is not skipped when the heavy one bails');
-  assert.ok(/kind === 'mouseenter' \|\| kind === 'focus'/.test(handler),
-    'the hidden prewarm frame is no longer restricted to hover/focus — a tap would build one');
+it('server hover and focus can warm a connection without creating a player', () => {
+  const handler = block('const warmThis = () =>');
+  assert.match(handler, /warmEmbedUrl/);
+  assert.doesNotMatch(handler, /createElement|loadPlayer|playMovie|playerFrame|prewarmPlayer/);
+});
+
+it('closing a title cancels both pending server switches', () => {
+  const cancelled = [];
+  const context = { window: { _mzRetryTimer: 2, _mzTryAllTimer: 3 }, clearTimeout: id => cancelled.push(id) };
+  vm.runInNewContext(block('function cancelPlayerTimers()') + '\ncancelPlayerTimers()', context);
+  assert.deepStrictEqual(cancelled, [2, 3]);
+  assert.strictEqual(context.window._mzTryAllTimer, null);
+  assert.strictEqual(context._tryAllRunning, false);
+  assert.match(block('function closeModal('), /cancelPlayerTimers\(\)/);
 });
 
 /*  A live probe from one Indian connection: nine of the ten servers answered in
@@ -646,7 +644,7 @@ it('every warm-up call site names the server it is warming', () => {
   // One level of nesting is enough: warmEmbedUrl(buildPlayerUrl(...), name)
   const calls = src.match(/warmEmbedUrl\((?:[^()]|\([^()]*\))*\)/g) || [];
   const callSites = calls.filter((c) => !/^warmEmbedUrl\(url/.test(c));
-  assert.ok(callSites.length >= 3, 'expected at least three warm-up call sites, found ' + callSites.length);
+  assert.ok(callSites.length >= 2, 'expected at least two warm-up call sites, found ' + callSites.length);
   const unnamed = callSites.filter((c) => !/name/.test(c));
   assert.strictEqual(unnamed.length, 0,
     'these warm-ups cannot report a failure to the ranking: ' + unnamed.join(' | '));
@@ -655,19 +653,16 @@ it('every warm-up call site names the server it is warming', () => {
 /*  Warming must never start video in the background: that is what produced
  *  Chrome's "background media paused" abort, and on a phone it is data the user
  *  did not ask to spend. */
-it('warming never delegates autoplay or spends data on a metered link', () => {
-  const warmUrl = block('function warmUrlVariant(url)');
-  assert.ok(/autoplay\|autoPlay/.test(warmUrl), 'autoplay params are no longer neutralised for warm-ups');
+it('opening a title never mounts a hidden player or inherits a previous resume', () => {
+  const player = fs.readFileSync(require.resolve('./moviezone-player.js'), 'utf8');
   const warmEmbed = block('function warmEmbedUrl(url, sourceName)');
-  assert.ok(/isDataSaver\(\)/.test(warmEmbed), 'warmEmbedUrl no longer respects data saver / 2g');
-  /*  Read the attribute VALUE, not the surrounding prose — the code comments here
-   *  mention autoplay precisely because it must stay absent. */
-  const prewarm = block('function prewarmPlayer(id, type, srcIdxOverride)');
-  const allowAttr = /setAttribute\('allow',\s*'([^']*)'\)/.exec(prewarm);
-  assert.ok(allowAttr, 'the prewarm frame no longer sets an allow attribute at all');
-  assert.ok(!/autoplay/i.test(allowAttr[1]),
-    'the prewarm frame delegates autoplay again (allow="' + allowAttr[1] + '"), which is what made '
-      + 'Chrome abort the background load');
+  assert.match(warmEmbed, /isDataSaver\(\)/);
+  assert.doesNotMatch(warmEmbed, /createElement|innerHTML|loadPlayer\(/);
+  assert.doesNotMatch(src, /mzPrewarmFrame|_mzAutoPlayOnOpen/);
+  const frames = [...player.matchAll(/createElement\(['"]iframe['"]\)/g)];
+  assert.strictEqual(frames.length, 1);
+  assert.ok(frames[0].index > player.indexOf('function loadPlayer('));
+  assert.match(player, /if \(resume === true\)[\s\S]{0,120}generation === modalGeneration/);
 });
 
 console.log('\n' + '='.repeat(62));

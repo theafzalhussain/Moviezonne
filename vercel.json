@@ -28,7 +28,7 @@
       "use": "@vercel/static"
     },
     {
-      "src": "{search-engine.min,moviezone.min,pwa-install.min,sw,tv-mode.min,tv-perf.min,mz-pwa.min,collections-hub.min,universes-rail,mz-extras,search-plus,downloads,discovery,release-dates,party,party-sync,socket.io.min,reviews}.js",
+      "src": "{search-engine.min,moviezone.min,pwa-install.min,sw,tv-mode.min,tv-perf.min,mz-pwa.min,collections-hub.min,universes-rail,mz-extras,search-plus,downloads,discovery,release-dates,party-launch,party,party-sync,socket.io.min,reviews}.js",
       "use": "@vercel/static"
     },
     {

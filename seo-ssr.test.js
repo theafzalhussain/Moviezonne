@@ -539,6 +539,10 @@ section('category page rendering');
 // ══════════════════════════════════════════════════════════════════════
 
 const catHtml = seo.renderCategoryPage('action', seo.CATEGORIES.action, DISCOVER_RESULTS, 1, 5);
+test('category gives one visible poster high priority and lazy loads later cards', () => {
+  assert.strictEqual((catHtml.match(/loading="eager" fetchpriority="high"/g) || []).length, 1);
+  assert.ok(catHtml.includes('loading="lazy"'));
+});
 const catPage3 = seo.renderCategoryPage('action', seo.CATEGORIES.action, DISCOVER_RESULTS, 3, 5);
 
 test('renders heading, description and intro copy', () => {
@@ -846,6 +850,7 @@ function request(server, urlPath) {
     });
     const r = await request(s2, '/movies/action');
     assert.strictEqual(r.status, 200, 'should degrade to an empty page, not 5xx');
+    assert.strictEqual(r.headers['cache-control'], 'no-store', 'never cache an outage for a day');
     assert.ok(metaContent(r.body, 'description').length > 40, 'description lost during degradation');
     assert.ok(r.body.includes('class="empty"'), 'no empty state shown');
     await new Promise((resolve) => s2.close(resolve));

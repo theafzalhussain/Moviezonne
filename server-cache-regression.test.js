@@ -124,6 +124,59 @@ function get(server, url) {
       c.flushAll(); c.set('post-flush', 9); assert.deepEqual(c.keys(), ['post-flush']);
     } finally { i.close(); }
   });
+  await check('Node batch validates the entire plan, preserves order and shares GET cache entries', async () => {
+    const i = loadServer();
+    const server = i.app.listen(0, '127.0.0.1');
+    try {
+      await new Promise(resolve => server.once('listening', resolve));
+      const post = paths => fetch('http://127.0.0.1:' + server.address().port + '/api/tmdb/batch', {
+        method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({paths})
+      });
+      let calls = 0, active = 0, peak = 0;
+      i.tmdbClient.defaults.adapter = async config => {
+        calls++;
+        peak = Math.max(peak, ++active);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        active--;
+        if (config.url.endsWith('/movie/99')) throw failure(config, 404);
+        return ok(config, {path:config.url.split('?')[0]});
+      };
+      for (const paths of [[], ['/movie/1','//other'], ['/movie/../tv/1'], Array(25).fill('/tv/1')]) {
+        assert.equal((await post(paths)).status,400);
+      }
+      assert.equal(calls,0);
+      const paths = ['/movie/1','/movie/1','/movie/99','/movie/1/release_dates',
+        '/discover/movie?with_original_language=te&page=1','/tv/1','/tv/2','/tv/3'];
+      const r = await post(paths);
+      assert.equal(r.status,200);
+      assert.equal(r.headers.get('cache-control'),'no-store');
+      const {results} = await r.json();
+      assert.equal(results.length,paths.length);
+      assert.deepEqual(results[0],results[1]);
+      assert.equal(results[2].status,'rejected');
+      assert.equal(results[3].value.path,'/movie/1/release_dates');
+      assert.equal(results[7].value.path,'/tv/3');
+      assert(peak <= 6);
+      assert.equal(calls,7);
+      assert.equal((await get(server,'/api/tmdb/movie/1')).headers['x-cache'],'HIT');
+      assert.equal(calls,7);
+    } finally { server.close(); i.close(); }
+  });
+  await check('a burst of 50 readers only populates each TMDB cache once', async () => {
+    const i = loadServer();
+    try {
+      let upstream = 0, fresh = 0, stale = 0;
+      i.apiCache.on('set', () => fresh++);
+      i.staleCache.on('set', () => stale++);
+      i.tmdbClient.defaults.adapter = async config => {
+        upstream++;
+        return ok(config, {id:550, title:'Shared'});
+      };
+      const results = await Promise.all(Array.from({length:50}, () => i.tmdbForSsr('/movie/550')));
+      assert(results.every(data => data.title === 'Shared'));
+      assert.deepEqual([upstream, fresh, stale], [1,1,1]);
+    } finally { i.close(); }
+  });
   await check('successful SSR upstream survives full fresh and stale caches', async () => {
     const i = loadServer();
     try {

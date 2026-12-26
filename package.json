@@ -34,6 +34,7 @@
     "verify:seo": "node seo-live-check.js",
     "verify:tv": "node tv-e2e-check.js",
     "perf:tv": "node tv-perf-check.js",
+    "perf:devices": "python scripts/device-performance.py",
     "start": "node server.js",
     "dev": "node server.js",
     "sitemap:build": "node scripts/build-sitemap-cache.js",

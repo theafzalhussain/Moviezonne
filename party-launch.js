@@ -90,7 +90,7 @@ body:has(.cat-group.is-open,#searchDropdown.open,#navbar.mz-msearch-open,dialog[
   #partyLaunch .party-chip {animation:none !important}
   #partyLaunch {animation:partyBounce 3.4s infinite}
   #partyLaunch:is(:hover,:focus-visible) {animation-play-state:paused}
-  #partyLaunch .party-chip::before {animation:partySpin 3s linear infinite}
+  #partyLaunch:is(:hover,:focus-visible) .party-chip::before {animation:partySpin 3s linear infinite}
   #partyLaunch .party-chip::after {animation:partyTwinkle 1.8s ease-in-out infinite}
   #partyLaunch::before {animation:partyRipple 2.8s cubic-bezier(.2,.6,.3,1) infinite}
   #partyLaunch::after {animation:partyRipple 2.8s cubic-bezier(.2,.6,.3,1) 1.4s infinite}
@@ -156,10 +156,17 @@ body:has(.cat-group.is-open,#searchDropdown.open,#navbar.mz-msearch-open,dialog[
   const desktop = matchMedia('(min-width:769px)');
   // The hover pill opens to the label's real width so the spring lands on the text edge.
   function measure() {
-    if (label.scrollWidth) link.style.setProperty('--party-w', label.scrollWidth + 'px');
+    if (!desktop.matches || (document.fonts && document.fonts.status === 'loading')) return;
+    const width = label.scrollWidth;
+    if (width) link.style.setProperty('--party-w', width + 'px');
   }
-  measure();
-  if (document.fonts) document.fonts.ready.then(measure);
+  // The width is only used when the desktop button expands. Avoid measuring
+  // the entire page synchronously just after inserting the new stylesheet.
+  link.addEventListener('pointerenter', measure);
+  link.addEventListener('focus', measure);
+  if (document.fonts?.addEventListener) document.fonts.addEventListener('loadingdone', () => {
+    if (link.matches(':hover,:focus')) measure();
+  });
 
   let timer, flight, layer;
   function reset() {
@@ -187,6 +194,19 @@ body:has(.cat-group.is-open,#searchDropdown.open,#navbar.mz-msearch-open,dialog[
   }
 
   function launch() {
+    // Phones also get low-end-mode, including wide phones in landscape.
+    // Reserve the short pulse for TVs and resource-constrained desktops.
+    const mobile = !desktop.matches || matchMedia('(hover:none) and (pointer:coarse)').matches;
+    const root = document.documentElement;
+    if (root.matches('[data-mz-tv="true"]') || (!mobile && root.classList.contains('low-end-mode'))) {
+      timer = setTimeout(() => location.assign(link.href), 440);
+      flight = chip.animate([
+        {transform:'translateY(0)'},
+        {transform:'translateY(-38px) scale(1.1)',offset:.65},
+        {transform:'translateY(-38px) scale(1.6)',opacity:0}
+      ], {duration:420, easing:'ease-out', fill:'forwards'});
+      return;
+    }
     const NAV = 1200, BLAST = 540;
     // Navigation also works if the browser suspends the animation mid-flight.
     timer = setTimeout(() => location.assign(link.href), NAV);
@@ -263,7 +283,9 @@ body:has(.cat-group.is-open,#searchDropdown.open,#navbar.mz-msearch-open,dialog[
         {opacity:0, transform:'rotate('+a+'deg) translateY('+(-rand(200, 280) * reach)+'px) scaleY(.4)'}
       ], {delay:BLAST, duration:620, easing:'cubic-bezier(.15,.8,.3,1)'});
     }
-    for (let i = 0; i < 52; i++) {
+    // Keep every effect and the desktop timing with fewer layers on phones.
+    const particleCount = mobile ? 32 : 52;
+    for (let i = 0; i < particleCount; i++) {
       const kind = i < 8 ? 'emoji' : ['dot','confetti','streak','star'][i % 4];
       const ang = rand(0, Math.PI * 2), dist = rand(150, kind === 'emoji' ? 300 : 440) * reach;
       const dx = Math.cos(ang) * dist, dy = Math.sin(ang) * dist, fall = rand(50, 130);

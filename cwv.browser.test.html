@@ -230,8 +230,12 @@
         lcp.tag === 'img' && lcp.cls.indexOf('slide-bg-img') !== -1,
         lcp.tag + '.' + lcp.cls + ' at ' + lcp.time + 'ms');
       ok('the LCP image declares fetchpriority="high"', lcp.fp === 'high', 'fetchpriority=' + lcp.fp);
-      ok('the LCP image is a sized TMDB backdrop, never "original"',
-        /image\.tmdb\.org\/t\/p\/w(500|780|1280)\//.test(lcp.url), lcp.url);
+      // The image error handler retries the same asset via our image proxy.
+      var art = new URL(lcp.url, win.location.href);
+      var sized = art.origin === win.location.origin
+        ? /^\/api\/img\/w(500|780|1280)\/[\w-]+\.\w+$/.test(art.pathname)
+        : art.origin === 'https://image.tmdb.org' && /^\/t\/p\/w(500|780|1280)\/[\w-]+\.\w+$/.test(art.pathname);
+      ok('the LCP image is a sized TMDB asset or its same-origin retry', sized, lcp.url);
     }
 
     // ── the hero image itself ────────────────────────────────────────────
@@ -243,18 +247,11 @@
       var box = hero.getBoundingClientRect();
       ok('the hero image fills the slide', box.width > 300 && box.height > 300,
         Math.round(box.width) + 'x' + Math.round(box.height));
-      /*  The transform lives on .slide-bg, not on the img's immediate parent:
-       *  slide 0 is now wrapped in a <picture> so the w780/w1280 branch can be a
-       *  media query instead of a JS matchMedia read. The wrapper is
-       *  display:contents, so .slide-bg is still the img's containing block and
-       *  still transforms the whole subtree — but parentElement is the <picture>,
-       *  which by definition has no box and reports transform:none. Asserting on
-       *  .slide-bg keeps the invariant (the Ken-Burns zoom reaches the LCP image)
-       *  without depending on how many wrappers sit in between. */
-      var kenBurns = hero.closest('.slide-bg');
-      ok('the Ken-Burns parent still drives the transform',
-        !!kenBurns && win.getComputedStyle(kenBurns).transform !== 'none',
-        kenBurns ? win.getComputedStyle(kenBurns).transform : 'no .slide-bg ancestor');
+      // The current hero deliberately avoids continuous full-screen zoom.
+      var backdrop = hero.closest('.slide-bg');
+      ok('the hero backdrop avoids a continuous full-screen animation',
+        !!backdrop && win.getComputedStyle(backdrop).animationName === 'none',
+        backdrop ? win.getComputedStyle(backdrop).animationName : 'no .slide-bg ancestor');
     }
     ok('slide 0 no longer carries an inline background-image',
       (function () {

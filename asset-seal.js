@@ -30,7 +30,7 @@ const crypto = require('crypto');
 
 const SEAL_FILE = 'asset-versions.json';
 const ASSETS = ['moviezone.min.js', 'moviezone.min.css', 'tv-mode.min.js', 'tv-mode.min.css',
-  'search-engine.min.js', 'pwa-install.min.js',
+  'search-engine.min.js', 'pwa-install.min.js', 'pwa-install.css', 'party-launch.js',
   /*  Not a bundle, but cached harder than one. moviezone.js fetches the catalogue
    *  with { cache: 'force-cache' } at a ?v= URL and sw.js precaches that same URL,
    *  so the browser will not even revalidate it — the version string is the only
@@ -47,8 +47,7 @@ const ASSETS = ['moviezone.min.js', 'moviezone.min.css', 'tv-mode.min.js', 'tv-m
   'downloads.js',
   /*  WhatsApp share + voice search, requested by index.html as ?v=. Same rule. */
   'mz-extras.js',
-  /*  Title reviews above "More Like This", requested by index.html as ?v= at
-   *  idle. Same `immutable` rule in _headers, so it is sealed the same way. */
+  /*  Title reviews above "More Like This", requested on first title open. Same `immutable` rule in _headers, so it is sealed the same way. */
   'reviews.js',
   /*  Typo recall + franchise results, injected by moviezone.js as ?v= on first
    *  search focus. search-vocab.json is deliberately NOT here: the workflow
@@ -85,7 +84,7 @@ function versionOf(name) {
   const patterns = [
     new RegExp('href="/?' + escaped + '\\?v=([\\d.]+)"'),
     new RegExp('src="/?' + escaped + '\\?v=([\\d.]+)"'),
-    new RegExp("s\\.src = '/?" + escaped + "\\?v=([\\d.]+)'")
+    new RegExp("(?:script|css|s)\\.(?:src|href) = '/?" + escaped + "\\?v=([\\d.]+)'")
   ];
   for (const re of patterns) {
     const m = re.exec(html);

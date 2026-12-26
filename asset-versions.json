@@ -1,11 +1,11 @@
 {
   "moviezone.min.js": {
-    "version": "18.22",
-    "sha256": "97d81b0c701b11cc"
+    "version": "18.25",
+    "sha256": "7f125179a0cfc9dc"
   },
   "moviezone.min.css": {
-    "version": "9.38",
-    "sha256": "560b8bf49ec58f63"
+    "version": "9.39",
+    "sha256": "6bf9ef1c9befba4b"
   },
   "tv-mode.min.js": {
     "version": "2.0",
@@ -22,6 +22,14 @@
   "pwa-install.min.js": {
     "version": "1.9",
     "sha256": "bc0f2745696f84c3"
+  },
+  "pwa-install.css": {
+    "version": "1",
+    "sha256": "e08bd4f68ba32499"
+  },
+  "party-launch.js": {
+    "version": "5",
+    "sha256": "509d1bba356ba89d"
   },
   "collections-catalog.json": {
     "version": "4",
@@ -48,16 +56,16 @@
     "sha256": "b9848f13e145dfa0"
   },
   "reviews.js": {
-    "version": "2",
-    "sha256": "ff666ffcf31a512c"
+    "version": "5",
+    "sha256": "f57d903824765ca8"
   },
   "search-plus.js": {
     "version": "1",
     "sha256": "e39caa48fe1c60e7"
   },
   "tv-perf.min.js": {
-    "version": "1",
-    "sha256": "2e9e93715df730e5"
+    "version": "2",
+    "sha256": "09ed476043485486"
   },
   "mz-pwa.min.js": {
     "version": "2",

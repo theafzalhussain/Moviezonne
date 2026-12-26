@@ -261,6 +261,23 @@ test('core install failure prevents activation while optional failure preserves 
   assert(await h.match(h.config.shell, '/')); assert.equal(h.invalidWaits.length, 0);
 });
 
+test('an install only warms four optional assets at a time and includes the install UI', async () => {
+  let active = 0, peak = 0, coreDone = false;
+  const h = setup(async req => {
+    if (req.url.includes('providers.css')) coreDone = true;
+    if (coreDone) {
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => setImmediate(resolve));
+      active--;
+    }
+    return response('asset');
+  });
+  await h.dispatch('install').done();
+  assert.equal(peak, 4);
+  assert(await h.match(h.config.shell, '/pwa-install.css?v=1'));
+  assert(await h.match(h.config.shell, '/pwa-install.min.js?v=1.9'));
+});
+
 // Upgrade and concurrency cases intentionally exercise the same event handlers.
 test('REGRESSION: activation trims inherited image overflow even if later requests are all hits', async () => {
   const h = setup();

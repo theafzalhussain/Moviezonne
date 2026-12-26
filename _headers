@@ -39,6 +39,12 @@
 /mz-extras.js
   Cache-Control: public, max-age=31536000, immutable
 
+/pwa-install.css
+  Cache-Control: public, max-age=31536000, immutable
+
+/party-launch.js
+  Cache-Control: public, max-age=31536000, immutable
+
 /reviews.js
   Cache-Control: public, max-age=31536000, immutable
 

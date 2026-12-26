@@ -1322,7 +1322,7 @@ function resolveKind(item, kindHint) {
 }
 
 /** One poster card. Used by category grids and "similar titles" rails. */
-function renderCard(item, kindHint) {
+function renderCard(item, kindHint, priority = false) {
   const kind = resolveKind(item, kindHint);
 
   const title = titleOf(item);
@@ -1337,7 +1337,8 @@ function renderCard(item, kindHint) {
   return '<li class="card">'
     + '<a class="thumb" href="' + esc(href) + '" aria-label="' + esc(title + (year ? ' (' + year + ')' : '')) + '">'
     + (poster
-      ? '<img src="' + esc(poster) + '" alt="' + esc(title + ' poster') + '" width="342" height="513" loading="lazy" decoding="async">'
+      ? '<img src="' + esc(poster) + '" alt="' + esc(title + ' poster') + '" width="342" height="513" '
+        + (priority ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"') + ' decoding="async">'
       : '<span style="display:flex;align-items:center;justify-content:center;height:100%;color:#3a3a52;font-weight:800">MZ</span>')
     + '</a>'
     + '<div class="card-b">'
@@ -1951,10 +1952,10 @@ function renderCategoryPage(slug, cat, results, page, totalPages, latest) {
   <section id="new-this-month" aria-labelledby="newThisMonth">
     <h2 id="newThisMonth">New on ${esc(platformLabel(cat))} \u2014 ${esc(istMonthYear())}</h2>
     <p class="lede">${esc('The latest ' + (isTv ? 'web series' : 'movies') + ' added to ' + platformLabel(cat) + ' India in the last 90 days, most-watched first.')}</p>
-    <ul class="grid">${latestItems.map((r) => renderCard(r, cat.kind)).filter(Boolean).join('')}</ul>
+    <ul class="grid">${latestItems.map((r,i) => renderCard(r, cat.kind, i === 0)).filter(Boolean).join('')}</ul>
   </section>` : '';
 
-  const cards = results.map((r) => renderCard(r, cat.kind)).filter(Boolean).join('');
+  const cards = results.map((r,i) => renderCard(r, cat.kind, !isOtt && i === 0)).filter(Boolean).join('');
 
   const itemListSchema = {
     '@context': 'https://schema.org',
@@ -2995,7 +2996,7 @@ function registerSeoRoutes(app, deps) {
     if (results.length) cacheSet(cacheKey, html);
 
     res.set('Content-Type', 'text/html; charset=utf-8');
-    res.set('Cache-Control', CATEGORY_CACHE);
+    res.set('Cache-Control', results.length ? CATEGORY_CACHE : 'no-store');
     res.set('X-Robots-Tag', page > 1 ? 'noindex, follow' : 'index, follow');
     return res.status(200).send(html);
   };

@@ -14,7 +14,7 @@
  *
  *  Routes (worker.js forwards only these, after its Origin check):
  *    GET/POST /api/reviews, POST /api/reviews/helpful, POST /api/reviews/report,
- *    WS /api/reviews/live
+ *    POST /api/reviews/issue (email only, no database), WS /api/reviews/live
  *
  *  Secrets: MONGODB_URI, BREVO_API_KEY, REVIEW_NOTIFY_EMAIL, and optionally
  *  BREVO_SENDER_EMAIL and BREVO_SENDER_NAME. See review-core.js.
@@ -85,7 +85,7 @@ class ReviewHub {
     const ip = request.headers.get('CF-Connecting-IP');
     const broadcast = (key, message) => this.broadcast(key, message);
     if (url.pathname === '/api/reviews' && request.method === 'GET') {
-      const out = await core.getReviews({ params: url.searchParams, getCollection });
+      const out = await core.getReviews({ params: url.searchParams, getCollection, cache: this.guards.stats });
       return json(out.body, out.status);
     }
     if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
@@ -93,11 +93,14 @@ class ReviewHub {
     if (read.error) return read.error;
     let out;
     if (url.pathname === '/api/reviews') {
-      out = await core.submitReview({ body: read.body, ip, limiter: this.guards.submit, getCollection, broadcast, env: this.env });
+      out = await core.submitReview({ body: read.body, ip, limiter: this.guards.submit, getCollection, broadcast, cache: this.guards.stats, env: this.env });
     } else if (url.pathname === core.HELPFUL_PATH) {
       out = await core.markHelpful({ body: read.body, ip, guards: this.guards, getCollection, broadcast });
     } else if (url.pathname === core.REPORT_PATH) {
       out = await core.reportReview({ body: read.body, ip, guards: this.guards, getCollection, env: this.env });
+    } else if (url.pathname === core.ISSUE_PATH) {
+      // No database: the issue is only emailed to the owner.
+      out = await core.submitIssue({ body: read.body, ip, agent: request.headers.get('User-Agent'), limiter: this.guards.issue, env: this.env });
     } else {
       return json({ error: 'Not found' }, 404);
     }

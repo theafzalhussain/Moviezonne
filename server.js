@@ -820,7 +820,12 @@ function fetchTmdbOnce(url) {
       err.tmdbBody = errText;
       throw err;
     }
-    return response.json();
+    // Cache inside the shared task. Concurrent SSR and API callers would
+    // otherwise each deep-clone the same response into both caches.
+    const data = await response.json();
+    apiCache.set(url, data);
+    staleCache.set(url, data);
+    return data;
   })().finally(() => inFlight.delete(url));
 
   inFlight.set(url, task);
@@ -861,10 +866,7 @@ async function tmdbForSsr(endpoint, params) {
   if (hit) return hit;
 
   try {
-    const data = await fetchTmdbOnce(url);
-    apiCache.set(url, data);
-    staleCache.set(url, data);
-    return data;
+    return await fetchTmdbOnce(url);
   } catch (err) {
     const stale = staleCache.get(url);
     if (stale) {
@@ -1262,6 +1264,57 @@ function shouldLogForbidden(endpoint) {
 }
 
 // Proxy Endpoint: Frontend yahan request bhejega
+// The Worker supports the same batch format. Without this route Node clients
+// exhausted their 10-second request window before India release checks ran.
+const batchLimit = 24;
+const batchLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: Math.max(1, Math.floor(API_RATE_LIMIT_MAX / batchLimit)),
+  standardHeaders: true,
+  message: { error: 'Too many batches. Try again shortly.' }
+});
+app.post('/api/tmdb/batch', batchLimiter, async (req, res) => {
+  const paths = req.body?.paths;
+  if (!Array.isArray(paths) || !paths.length || paths.length > batchLimit ||
+      paths.some(p => typeof p !== 'string' || p.length > 512 ||
+        !/^\/(?:discover|trending|movie|tv|search|genre|person)\/[a-zA-Z0-9_/-]+(?:\?[A-Za-z0-9._~%=&+,|:-]*)?$/.test(p) ||
+        p.includes('//'))) {
+    return res.status(400).json({error:'Invalid TMDB batch'});
+  }
+  if (!TMDB_TOKEN) return res.status(503).json({error:'API token not configured'});
+  res.set('Cache-Control', 'no-store');
+  const results = Array.from(paths, () => ({status:'rejected', reason:'still loading at the edge'}));
+  let next = 0, ready = 0, closed = false;
+  async function fill() {
+    while (!closed && !res.destroyed && next < paths.length) {
+      const i = next++;
+      try {
+        // Use exactly the same cache key and in-flight request as a single GET.
+        const value = await tmdbForSsr(paths[i]);
+        results[i] = {status:'fulfilled', value};
+        ready++;
+      } catch {
+        results[i] = {status:'rejected', reason:'source unavailable'};
+      }
+    }
+  }
+  // Two simultaneous plans share the twelve upstream sockets. Do not queue
+  // the entire catalogue ahead of a visitor's detail or search request.
+  const complete = Promise.all(Array.from({length:Math.min(6,paths.length)}, fill));
+  let preview, deadline;
+  const stop = new Promise(resolve => {
+    deadline = setTimeout(resolve, 7000);
+    if (req.body.firstScreen === true && paths.length >= 8) {
+      preview = setTimeout(() => { if (ready >= paths.length * .75) resolve(); }, 2000);
+    }
+  });
+  await Promise.race([complete, stop]);
+  clearTimeout(preview);
+  clearTimeout(deadline);
+  closed = true;
+  if (!res.destroyed) res.json({results});
+});
+
 app.use('/api/tmdb', apiLimiter, async (req, res) => {
   const safeUrl = req.url.replace(/^\/api\/tmdb/, '');
   const endpoint = safeUrl.startsWith('/') ? safeUrl : '/' + safeUrl;
@@ -1288,10 +1341,6 @@ app.use('/api/tmdb', apiLimiter, async (req, res) => {
     // CDN & Browser Caching (Only cache successful responses)
     res.setHeader('Cache-Control', 'public, max-age=7200, s-maxage=86400, stale-while-revalidate=86400');
     res.setHeader('X-Cache', 'MISS');
-
-    // Naya data memory me save karo (TTL is automatically handled by node-cache)
-    apiCache.set(url, data);
-    staleCache.set(url, data); // long-lived copy for the fallback path below
 
     res.json(data);
   } catch (error) {
@@ -1349,13 +1398,8 @@ async function warmupCache() {
   if (!TMDB_TOKEN) return;
   const trendingUrl = `${TMDB_BASE_URL}/trending/all/week?language=en-US&page=1`;
   try {
-    const response = await fetchWithRetry(trendingUrl);
-    if (response.ok) {
-      const data = await response.json();
-      apiCache.set(trendingUrl, data);
-      staleCache.set(trendingUrl, data);
-      console.log('🔥 Luxury Cache Warmup Complete: Trending movies loaded into memory instantly.');
-    }
+    await fetchTmdbOnce(trendingUrl);
+    console.log('Trending cache ready.');
   } catch (err) { console.error('Cache warmup failed:', err.message); }
 }
 

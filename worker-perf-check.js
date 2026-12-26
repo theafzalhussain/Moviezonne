@@ -6,8 +6,8 @@
  *  ── why this file exists ──
  *  /api/tmdb/batch is the hottest object on the site: it IS the homepage's first
  *  screen, assembled from 12-24 TMDB paths in one round trip. tmdb-e2e.js and
- *  tmdb-stale.js both `require` server.js, which has no /batch route, so nothing
- *  else asserts the Worker's cache layering or what a request costs.
+ *  tmdb-stale.js both exercise Node. The Worker has separate edge caches,
+ *  subrequest limits and background refresh behavior covered here.
  *
  *  ── the model being guarded (Sep 2026) ──
  *  TMDB data never touches KV any more. KV's free plan allows 100,000 reads and
@@ -147,10 +147,10 @@ function makeCtx() {
   };
 }
 
-const batchReq = (paths) => new Request('https://moviezone.dev/api/tmdb/batch', {
+const batchReq = (paths, firstScreen) => new Request('https://moviezone.dev/api/tmdb/batch', {
   method: 'POST',
   headers: { 'content-type': 'application/json' },
-  body: JSON.stringify({ paths })
+  body: JSON.stringify({ paths, firstScreen })
 });
 const BATCH_URL = new URL('https://moviezone.dev/api/tmdb/batch');
 
@@ -599,6 +599,35 @@ const isPathKey = (k) => k.includes('/api/tmdb/') && !isBatchKey(k);
       slowPath = null;
       check('the whole plan is stored once the slow path lands',
         [...cacheLayer.store.keys()].some(isBatchKey));
+    }
+
+    // The large homepage plans can paint early when only a few paths lag.
+    // Use distinct plan keys to avoid the previous test's cached response.
+    {
+      const paths = PLAN.map(path => path + '&region=IN');
+      const e = newEnv({ BATCH_DEADLINE_MS:'2000', SCREEN_BATCH_MS:'250' });
+      slowPath = 'tv/popular';
+      const c = makeCtx();
+      const res = await worker.routeApi(batchReq(paths, true), e, c.ctx, BATCH_URL);
+      const body = await res.json();
+      equal('a homepage batch releases a slow path before the hard deadline',
+        body.results[paths.length - 1].reason, 'still loading at the edge');
+      check('all available home rows keep their positions', body.results.slice(0,-1).every(r => r.status==='fulfilled'));
+      equal('the homepage preview stays out of the shared cache', res.headers.get('x-batch-stored'), 'no');
+      await c.settle();
+      slowPath = null;
+      const follow = makeCtx();
+      const full = await worker.routeApi(batchReq(paths, true), e, follow.ctx, BATCH_URL);
+      check('the next visitor gets the complete homepage plan', (await full.json()).results.every(r => r.status==='fulfilled'));
+      await follow.settle();
+
+      slowPath = 'discover/movie';
+      const sparse = makeCtx();
+      const complete = await worker.routeApi(batchReq(PLAN_24.slice(0,8), true), e, sparse.ctx, BATCH_URL);
+      check('an underfilled homepage keeps waiting until it has usable data',
+        (await complete.json()).results.every(r => r.status==='fulfilled'));
+      await sparse.settle();
+      slowPath = null;
     }
 
     // ── 12. THE SUBREQUEST BUDGET ──────────────────────────────────────────

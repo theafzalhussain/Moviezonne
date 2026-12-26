@@ -157,7 +157,7 @@
         meta:[media.type==='tv'?'Series':'Movie',yearOf(data),suffix].filter(Boolean).join(' · ')});
     }).catch(()=>{});
   }
-  let sync, adapter, videoURL, current, previous, lastSent = 0, lastCorrection = 0, hostOnline = true, dropped = false;
+  let sync, adapter, current, previous, lastSent = 0, lastCorrection = 0, hostOnline = true, dropped = false;
   let restoreUntil=0, restoreHost = false, waiting = false, blocked = false, displayed = false;
   const status = text => { if ($('status').textContent!==text) $('status').textContent = text; };
   function syncPill(kind, text) {
@@ -521,20 +521,34 @@
     status(waiting ? 'Buffering' : state.playing ? 'Playing for everyone' : 'Paused for everyone');
   }
 
-  // Only players with built-in room support. Pro publishes host events only.
+  // Match the first six displayed servers on the watch page, including
+  // MultiLang's S6 position and Hindi Dub's dedicated Hindi provider.
   const sources = [
-    ['omni','OmniPlay 4K'], ['pro','Pro Stream'], ['local','Local Video']
+    ['omni','OmniPlay 4K'], ['flicky','Flicky Stream'], ['ultra','4K Ultra HD'],
+    ['multi','MultiLang HD'], ['phantom','Phantom Multi'], ['hindi','Hindi Dub 4K']
   ];
-  let roomSource='omni', activeSource, pendingFile;
+  let roomSource='omni', activeSource, titleData, mediaDetails;
   const sourceName = id => sources.find(([key])=>key===id)?.[1];
 
-  const roomPlayerKey = () => !host && roomSource==='pro' ? 'omni' : roomSource;
-
-  function playerURL(key,m) {
+  function playerURL(key,m,data) {
     const path=m.type+'/'+m.id+(m.type==='tv'?'/'+m.season+'/'+m.episode:'');
     switch (key) {
       case 'omni': return 'https://embed.vidrift.net/embed/'+path+'?autoplay=0&brandColor=ffc107';
-      case 'pro': return 'https://vidlink.pro/'+path+'?lang=hi';
+      case 'flicky': return 'https://player.vidzee.wtf/embed/'+path;
+      case 'ultra': return 'https://www.viduki.net/2/'+path;
+      case 'multi': {
+        const anime=['ja','zh','ko'].includes(data?.original_language) &&
+          data.genres?.some(g=>g.id===16 || g.id===10762);
+        if (!anime) return 'https://ollyembed.pages.dev/'+path+'?server=06';
+        let id;
+        try { id=Number(localStorage.getItem('mz_anilist_'+m.type+'-'+m.id+'-s'+(m.season || 1))); } catch {}
+        return Number.isSafeInteger(id) && id>0
+          ? 'https://vidnest.fun/anime/'+id+'/'+(m.episode || 1)+'/hindi'
+          : 'https://vidnest.fun/'+path;
+      }
+      case 'phantom': return 'https://screenscape.me/embed?tmdb='+m.id+'&type='+m.type+
+        (m.type==='tv'?'&s='+m.season+'&e='+m.episode:'')+'&lan=hindi';
+      case 'hindi': return 'https://vidstuck.cc/embed/'+path+'?server=centaurus&dubLang=hi';
     }
   }
 
@@ -544,67 +558,8 @@
     frame.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
     frame.allowFullscreen = true;
     frame.referrerPolicy = key==='omni'?'origin':'no-referrer';
-    frame.src = playerURL(key,m);
+    frame.src = playerURL(key,m,titleData);
     return frame;
-  }
-
-  // https://vidlink.pro/ documents PLAYER_EVENT in the player-to-parent
-  // direction. Keep guests on a controllable player, even on late join.
-  function proHostPlayer(m) {
-    const frame=playerFrame('pro',m);
-    const url=new URL(frame.src);
-    const start=Math.floor(sync.target());
-    if (start>0) url.searchParams.set('startAt',start);
-    url.searchParams.set('autoplay',String(resumeAfterSwitch || sync.state.playing));
-    frame.src=url.href;
-    resumeAfterSwitch=restoreHost=false;
-    let playing=false, held=false, lastTime, warned=false, lastMove=performance.now();
-    function receive(e) {
-      if (e.source!==frame.contentWindow || e.origin!==url.origin || !sync.ready ||
-          e.data?.type!=='PLAYER_EVENT') return;
-      const d=e.data.data;
-      if (!d || !['play','pause','seeked','ended','timeupdate'].includes(d.event)) return;
-      const id=d.mtmdbId ?? d.tmdbId;
-      if ((id!=null && Number(id)!==m.id) || (d.mediaType && d.mediaType!==m.type) ||
-          (m.type==='tv' && ((d.season!=null && Number(d.season)!==m.season) ||
-          (d.episode!=null && Number(d.episode)!==m.episode)))) {
-        sync.update('pause',{time:lastTime ?? sync.target(),playing:false});
-        resetPlayer();
-        syncPill('off','Title changed');
-        status('Start a new room for another title or episode.');
-        return;
-      }
-      const time=d.currentTime;
-      if (!Number.isFinite(time) || time<0 || time>604800) return;
-      if (d.event==='play') playing=true;
-      if (d.event==='pause' || d.event==='ended') playing=false;
-      if (time===lastTime && d.event==='timeupdate') return;
-      lastMove=performance.now();
-      held=false;
-      lastTime=time;
-      report({time,playing:playing && !held,rate:1},d.event);
-    }
-    window.addEventListener('message',receive);
-    $('screen').replaceChildren(frame);
-    // A buffering host can stop sending time updates without sending pause.
-    const timer=setInterval(()=>{
-      if (!sync.ready) return;
-      if (!warned && lastTime===undefined && performance.now()-lastMove>15000) {
-        warned=true;
-        syncPill('busy','Waiting for playback');
-        status('No Pro Stream events yet. Press play or choose OmniPlay if playback has already started.');
-      }
-      if (held || !playing || performance.now()-lastMove<3500) return;
-      held=true;
-      report({time:lastTime,playing:false,rate:1},'waiting');
-    },750);
-    return {
-      stop() {
-        clearInterval(timer);
-        window.removeEventListener('message',receive);
-        frame.remove();
-      }
-    };
   }
 
   function omniPlayer(m) {
@@ -632,7 +587,7 @@
         unavailable.add('omni');
         renderSources();
         syncPill('off','Unavailable');
-        status(kind === 'episode' ? 'Start a new room for another episode.' : 'Player unavailable. See playback options below.');
+        status(kind === 'episode' ? 'Start a new room for another episode.' : 'Player unavailable. Choose another server below.');
         return;
       }
       if (!['state','paused','unpaused','progress','ended'].includes(kind)) return;
@@ -669,7 +624,7 @@
         }
         renderSources();
         syncPill('off','No response');
-        status('OmniPlay is not responding. Try another server or a matching local file.');
+        status('OmniPlay is not responding. Try another server or retry OmniPlay.');
       }
     }, 1000);
     return {
@@ -689,7 +644,68 @@
     };
   }
 
-  let playerReady=false;
+  // Other embeds can opt into this small state/control protocol. The optional
+  // desktop content script implements it for a direct HTML video in the frame.
+  function embeddedPlayer(key,m) {
+    const frame=playerFrame(key,m);
+    const origin=new URL(frame.src).origin;
+    let lastSample=0, checks=0, limit=8, loaded=false, failed=false;
+    const send=data=>frame.contentWindow?.postMessage(data,origin);
+    function receive(e) {
+      if (failed || e.source!==frame.contentWindow || e.origin!==origin) return;
+      if (e.data?.type==='mz-party:loading') {
+        limit=e.data.hasVideo ? 20 : 10;
+        return;
+      }
+      if (e.data?.type!=='mz-party:sample') return;
+      const {state,event}=e.data;
+      if (event==='blocked') return promptPlay();
+      if (!state || !Number.isFinite(state.time) || !Number.isFinite(state.rate) || typeof state.playing!=='boolean') return;
+      if (state.time<0 || state.time>604800 || state.rate<.25 || state.rate>4) return;
+      const first=!lastSample;
+      lastSample=performance.now();
+      checks=0;
+      report({time:state.time,playing:state.playing,rate:state.rate},first?'ready':event);
+    }
+    function read() {
+      if (!sync.ready || failed) return;
+      // Do not treat an offline or backgrounded tab as a provider failure.
+      if (!document.hidden && ++checks > (lastSample ? 5 : limit)) {
+        failed=true;
+        unavailable.add(key);
+        const message=sourceName(key)+' did not respond to playback controls. Switching to OmniPlay.';
+        system(message,'📺');
+        notice(message);
+        if (host) sync.send({op:'source',source:'omni'});
+        else {
+          autoFollowing=true;
+          useEmbed('omni');
+        }
+        return;
+      }
+      send({type:'mz-party:read'});
+    }
+    window.addEventListener('message',receive);
+    frame.onload=()=>{
+      if (!loaded && limit===8) limit=5;
+      loaded=true;
+      read();
+    };
+    $('screen').replaceChildren(frame);
+    const timer=setInterval(read,1000);
+    return {
+      apply({time,playing,rate},force) {
+        if (playerReady) send({type:'mz-party:apply',state:{time,playing,rate},force});
+      },
+      stop() {
+        clearInterval(timer);
+        window.removeEventListener('message',receive);
+        frame.remove();
+      }
+    };
+  }
+
+  let playerReady=false, autoFollowing=false;
   const unavailable=new Set();
   function resetPlayer() {
     adapter?.stop();
@@ -698,97 +714,65 @@
     waiting = blocked = playerReady = false;
     restoring=null;
     $('screen').replaceChildren();
-    if (videoURL) URL.revokeObjectURL(videoURL);
-    videoURL = null;
     activeSource=null;
     renderSources();
   }
 
   function renderSources() {
-    const other = activeSource && activeSource!==roomPlayerKey();
+    const other = activeSource && activeSource!==roomSource;
     $('follow').hidden=host || !other;
-    $('follow').textContent=roomSource==='pro'?'Follow on OmniPlay':'Use host source';
     for (const button of $('sources').children) {
       const id=button.dataset.source, selected=activeSource===id;
-      button.hidden=id==='pro' && !host;
       const mode=selected && playerReady ? 'ready' : unavailable.has(id) ? 'missing'
-        : id==='local' && !adapter && selected ? 'choose' : selected ? 'checking'
-        : id==='local' ? 'choose' : id==='pro' ? 'host' : 'native';
+        : selected ? 'checking' : id==='omni' ? 'native' : 'helper';
       button.dataset.sync=mode;
       button.setAttribute('aria-pressed',String(selected));
       button.querySelector('small').textContent={
-        ready:id==='pro'?'Host syncing':'Auto sync', missing:'No response', checking:'Checking sync…',
-        native:'Built-in sync', host:'Guests on OmniPlay', choose:'Choose file'
+        ready:'Auto sync',missing:'No response',checking:'Checking sync…',native:'Built-in sync',helper:'Helper required'
       }[mode];
     }
-    const chooseFile=activeSource==='local' && !adapter;
     const pending=activeSource && !playerReady && !unavailable.has(activeSource);
-    if (chooseFile) {
-      syncPill('busy','Choose file');
-      status('Select the same video on this device to sync.');
-    } else if (pending) {
+    if (pending) {
       syncPill('busy','Connecting');
       status('Checking playback controls…');
     } else if (!host && sync.state?.controlled===false) {
       syncPill('busy','Waiting for host');
       status('Waiting for host player controls…');
     }
-    if (roomSource==='pro') {
-      $('sourceNote').textContent=host
-        ? 'Pro Stream sends play, pause and seek to guests on OmniPlay. Use normal speed and matching editions.'
-        : 'Host · Pro Stream. You · '+(sourceName(activeSource) || 'Local video')+'. Use the same edition for accurate sync.';
-      if (host && pending) status('Press play in Pro Stream to start the room.');
-      return;
-    }
-    $('sourceNote').textContent=activeSource==='local'
-      ? 'Choose the same edition on each device. Video files stay on your device.'
+    $('sourceNote').textContent=pending && activeSource!=='omni'
+      ? 'Checking the desktop helper. MovieZone switches to OmniPlay if controls are unavailable.'
       : host ? 'Your playback controls set the room timeline.'
-      : 'Host source · '+sourceName(roomSource)+'. Your own selection applies only to this device.';
+      : 'Host server · '+sourceName(roomSource)+'. Your own selection applies only to this device.';
   }
 
-  function usePlayer(key=roomPlayerKey(),file) {
-    if (!sourceName(key) || (key==='pro' && !host)) return;
+  async function useEmbed(key=roomSource) {
+    if (!sourceName(key)) return;
     resetPlayer();
     unavailable.delete(key);
     activeSource=key;
-    if (key==='omni') {
-      adapter=omniPlayer(current);
-    } else if (key==='pro') {
-      adapter=proHostPlayer(current);
-    } else if (!file) {
-      const choose=document.createElement('button');
-      choose.type='button';
-      choose.textContent='Choose matching video';
-      choose.onclick=()=>$('picker').click();
-      $('screen').append(choose);
-    } else {
-      const video=document.createElement('video');
-      video.controls=video.playsInline=true;
-      videoURL=URL.createObjectURL(file);
-      adapter=partyVideo(video,report,promptPlay);
-      video.onerror=()=>{
-        if (video.parentNode!==$('screen')) return;
-        if (host && sync.ready) sync.update('pause',{time:sync.target(),playing:false,rate:1});
-        usePlayer('local');
-        status('Unable to play this file. Choose a supported format.');
-      };
-      video.src=videoURL;
-      $('screen').append(video);
-    }
     renderSources();
+    if (key==='omni') {
+      status('Connecting to OmniPlay…');
+      adapter=omniPlayer(current);
+    } else {
+      if (key==='multi' && !titleData) {
+        await Promise.race([mediaDetails,new Promise(resolve=>setTimeout(resolve,1200))]);
+        if (activeSource!==key) return;
+      }
+      adapter=embeddedPlayer(key,current);
+    }
   }
 
   function roomPlayer(source) {
     const next=sourceName(source)?source:'omni';
     if (next===roomSource) return;
-    const follow=host || !activeSource || activeSource===roomPlayerKey();
+    const follow=host || !activeSource || activeSource===roomSource || autoFollowing;
+    autoFollowing=false;
     if (host && previous) resumeAfterSwitch=previous.playing;
     roomSource=next;
-    const file=pendingFile;
-    pendingFile=null;
-    if (follow && activeSource!==roomPlayerKey()) {
+    if (follow && activeSource!==next) {
       restoreHost=host && (sync.state.time>0 || resumeAfterSwitch);
-      usePlayer(roomPlayerKey(),file);
+      useEmbed(next);
     } else {
       renderSources();
       updatePlayback(true);
@@ -800,18 +784,16 @@
     button.type='button';
     button.dataset.source=id;
     const label=document.createElement('small');
-    // renderSources sets the capability label when the room opens.
     button.append(name,label);
     button.onclick=()=>{
       if (!sync.ready) return notice('Wait for the room to reconnect.');
-      if (id==='local') return $('picker').click();
-      pendingFile=null;
+      autoFollowing=false;
       if (host && roomSource!==id) sync.send({op:'source',source:id});
-      else if (activeSource!==id || unavailable.has(id)) usePlayer(id);
+      else if (activeSource!==id || unavailable.has(id)) useEmbed(id);
     };
     $('sources').append(button);
   }
-  $('follow').onclick=()=>usePlayer();
+  $('follow').onclick=()=>{ autoFollowing=false; useEmbed(); };
 
   // Poster, backdrop and a short fact line for the room header.
   function hero(data) {
@@ -864,8 +846,9 @@
     syncPill(host?'host':'busy',host?'You control playback':'Syncing…');
     const suffix = current.type==='tv' ? ' · S'+current.season+' E'+current.episode : '';
     $('title').textContent = (current.type==='tv'?'Series':'Movie')+' #'+current.id+suffix;
-    fetch('/api/tmdb/'+current.type+'/'+current.id+'?language=en-US')
+    mediaDetails=fetch('/api/tmdb/'+current.type+'/'+current.id+'?language=en-US')
       .then(r => r.ok ? r.json() : null).then(data => {
+        titleData=data;
         if (data?.title || data?.name) {
           $('title').textContent = (data.title || data.name)+suffix;
           document.title=(data.title || data.name)+' · Watch Party · MovieZone';
@@ -878,11 +861,10 @@
     }
     history.replaceState(null,'',url);
     displayed = true;
-    usePlayer();
+    useEmbed();
   }
 
   function finish(text) {
-    pendingFile=null;
     clearTyping();
     resetPlayer();
     try { sessionStorage.removeItem(storage); } catch {}
@@ -912,7 +894,6 @@
     if (msg.op==='chat') clearTypist(msg.id);
     if (msg.op==='chat' || msg.op==='reaction') return addMessage(msg);
     if (msg.op === 'offline') {
-      pendingFile=null;
       clearTyping();
       if (displayed) {
         status('Reconnecting to the room…');
@@ -923,12 +904,7 @@
       $('connection').textContent = 'Reconnecting…';
       $('connection').classList.remove('live');
       previous=null;
-      if (activeSource==='pro') {
-        // No remote pause API. Unmount on connection loss so the host cannot
-        // run ahead of guests while the server holds the last position.
-        resetPlayer();
-        status('Reconnecting to the room…');
-      } else adapter?.apply({time:sync.target(),playing:false,rate:1},false);
+      adapter?.apply({time:sync.target(),playing:false,rate:1},false);
       return;
     }
     if (msg.op==='pong' && Number.isFinite(sync.rtt)) {
@@ -946,8 +922,7 @@
       else {
         syncPill(host?'host':'busy',host?'You control playback':'Syncing…');
         roomPlayer(msg.state.source);
-        if (host && roomSource==='pro' && !activeSource) usePlayer();
-        else updatePlayback(true);
+        updatePlayback(true);
       }
     } else if (msg.op==='source') {
       if (sourceName(msg.state.source)) system([host?'You switched to ':'Host switched to ',bold(sourceName(msg.state.source))],'📺',host);
@@ -1152,23 +1127,6 @@
     if (host && !(await ask('End the party for everyone in this room?','End party'))) return;
     sync.leave();
     finish(host ? 'You ended the party.' : 'You left the room.');
-  };
-  $('picker').onchange = () => {
-    const file=$('picker').files[0];
-    $('picker').value='';
-    if (!file) return;
-    if (!sync.ready) return notice('Wait for the room to reconnect.');
-    // Keep the current player until the host picks a file and the room confirms the change.
-    if (host && roomSource!=='local') {
-      pendingFile=file;
-      sync.send({op:'source',source:'local'});
-      return;
-    }
-    if (host) {
-      restoreHost=true;
-      resumeAfterSwitch=sync.state.playing;
-    }
-    usePlayer('local',file);
   };
   window.addEventListener('pagehide', () => { if (sync) sync.stop(); });
   window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });

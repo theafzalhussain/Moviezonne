@@ -13,7 +13,7 @@
 <script>(function(){try{var n=navigator,u=n.userAgent||'',t=/\b(?:smart-?tv|smarttv|googletv|android\s*tv|appletv|tvos|crkey|roku|web0?s|tizen|vidaa|hbbtv|netcast|viera|bravia|aquos)\b|\bAFT[A-Z0-9]/i.test(u),m=!t&&/Mobi|Android|iPhone|iPad/i.test(u),l=(n.deviceMemory&&n.deviceMemory<4)||(n.hardwareConcurrency&&n.hardwareConcurrency<4),r=false;try{r=window.matchMedia('(prefers-reduced-motion: reduce)').matches}catch(e){}if(m||l||r)document.documentElement.classList.add('low-end-mode')}catch(e){}})();</script>
 <link rel="preconnect" href="https://image.tmdb.org">
 
-<link rel="stylesheet" href="/moviezone.min.css?v=9.38">
+<link rel="stylesheet" href="/moviezone.min.css?v=9.39">
 <!--MZ_PERF_HEAD-->
 <link rel="preload" as="image" media="(max-width: 767px) and (orientation: portrait)" href="https://image.tmdb.org/t/p/w780/fmcKCDdPXJkE3UbVwbmFuimqQX4.jpg" fetchpriority="high">
 <link rel="preload" as="image" media="(max-width: 1024px) and (min-width: 768px), (max-width: 1024px) and (orientation: landscape)" href="https://image.tmdb.org/t/p/w780/tXNt66khUBZcusc22INKCeGRr4l.jpg" fetchpriority="high">
@@ -28,7 +28,7 @@
 <link rel="preload" href="/fonts/outfit-latin-var.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/bebas-neue-latin-400.woff2" as="font" type="font/woff2" crossorigin>
 
-<link rel="preload" href="/moviezone.min.js?v=18.22" as="script">
+<link rel="preload" href="/moviezone.min.js?v=18.25" as="script">
 
 <style id="mz-fonts">
 @font-face{font-family:'Outfit';font-style:normal;font-weight:300 900;font-display:swap;src:url(/fonts/outfit-latin-var.woff2) format('woff2');unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
@@ -587,6 +587,12 @@ html.mz-ad-native-off .mz-ad-slot{display:none}
      anything is painted to be worth doing at all, so they cannot be deferred.
      ════════════════════════════════════════════════════════════════════ -->
 <script>
+// Category controls are clickable before the deferred app finishes loading.
+// Keep only the latest choice. The main script replaces this function.
+window.filterCat = function (cat, event) {
+  if (event) event.preventDefault();
+  window.__mzPendingCategory = cat;
+};
 (function () {
   var d = document.documentElement;
 
@@ -685,7 +691,7 @@ html.mz-ad-native-off .mz-ad-slot{display:none}
       site: 'us5.datadoghq.com',
       service: 'moviezone',
       env: window.__mzRumProfile.env,
-      version: '1.0.0',
+      version: '18.25',
       sessionSampleRate: window.__mzRumProfile.sessionSampleRate,
       sessionReplaySampleRate: window.__mzRumProfile.sessionReplaySampleRate,
       defaultPrivacyLevel: 'mask-user-input',
@@ -1964,7 +1970,7 @@ if (['/', '/index.html'].includes(location.pathname)) {
   document.documentElement.classList.add('party-home');
   requestAnimationFrame(() => requestAnimationFrame(() => {
     const script = document.createElement('script');
-    script.src = '/party-launch.js?v=3';
+    script.src = '/party-launch.js?v=5';
     script.fetchPriority = 'low';
     document.head.appendChild(script);
   }));
@@ -1975,8 +1981,8 @@ if (['/', '/index.html'].includes(location.pathname)) {
 <script src="/tv-mode.min.js?v=2.0" defer></script>
 <script src="/search-engine.min.js?v=2.1" defer></script>
 <script src="/release-dates.js?v=1" defer></script>
-<script src="/moviezone.min.js?v=18.22" defer></script>
-<script src="/tv-perf.min.js?v=1" defer></script>
+<script src="/moviezone.min.js?v=18.25" defer></script>
+<script src="/tv-perf.min.js?v=2" defer></script>
 <script src="/mz-pwa.min.js?v=2" defer></script>
 <script src="/collections-hub.min.js?v=2" defer></script>
 <script src="/discovery.js?v=7" defer fetchpriority="low"></script>
@@ -2002,6 +2008,10 @@ if (['/', '/index.html'].includes(location.pathname)) {
 window.__mzLoadPwaInstall = function () {
   if (window.__mzPwaInstallLoading) return window.__mzPwaInstallLoading;
   window.__mzPwaInstallLoading = new Promise(function (resolve) {
+    var css = document.createElement('link');
+    css.rel = 'stylesheet';
+    css.href = '/pwa-install.css?v=1';
+    document.head.appendChild(css);
     var s = document.createElement('script');
     s.src = '/pwa-install.min.js?v=1.9';
     s.async = true;
@@ -2018,28 +2028,6 @@ window.__mzLoadPwaInstall = function () {
 
 window.addEventListener('beforeinstallprompt', function () { window.__mzLoadPwaInstall(); });
 
-/*  Scheduling matters as much as deferring. The first attempt at this used
- *  load + requestIdleCallback, which put it in the same idle window that
- *  moviezone.js already uses for loadUpcoming() and the next-page prefetch —
- *  three pieces of background work landing on one idle callback is just a long
- *  task at a later timestamp.
- *
- *  So: first real interaction wins (an engaged visitor gets it immediately, and
- *  their own tap already interrupted the render), otherwise a timer, by which
- *  point the app's own background work has finished.
- *
- *  ── WHY THE PASSIVE FALLBACK IS 12s AND NOT 6s ──
- *  Because 6s was inside the window Datadog RUM uses to decide a view has
- *  finished loading. RUM extends view.loading_time until page activity settles,
- *  so an unprompted 30 KB request six seconds after `load` does not merely cost
- *  30 KB - it re-opens the measurement and reports the whole thing as a slow page
- *  load. That is a real part of why the dashboard showed a ~4.7s average for `/`
- *  while the document itself was an edge hit served in single-digit milliseconds.
- *  It is also genuinely wasted work on the common path: a visitor who has not
- *  touched the page in twelve seconds is reading it, not looking for an install
- *  button, and the moment they do touch it the interaction branch above fires
- *  first anyway. Idle-scheduled on top, so it cannot land mid-frame.
- */
 (function () {
   var fired = false;
   function pull() {
@@ -2072,50 +2060,32 @@ window.addEventListener('beforeinstallprompt', function () { window.__mzLoadPwaI
 })();
 </script>
 <script>
-/*  ── Cinematic Universe rail ──────────────────────────────────────────────────
- *  The row's tiles are built by /universes-rail.js, requested 2s after `load`.
- *
- *  Not a <script defer> tag, for the same reason pwa-install.min.js stopped being
- *  one: a fourth deferred script executes inside the load window, and this one
- *  renders a row nobody has scrolled to yet.
- *
- *  An IntersectionObserver with a 600px rootMargin was tried first and reverted.
- *  It measurably did not fire: with the section 1272px down in a 900px viewport
- *  the observer reported isIntersecting:false and never revisited, so the rail
- *  stayed as skeletons — rootMargin is not honoured the same way once the
- *  document is a nested browsing context, and "the observer might not report" is
- *  not an acceptable failure mode for a row that is part of the page. The cost it
- *  was guarding against is already handled better: the franchise backdrops are
- *  the only real weight here and they are loading="lazy", so the browser gates
- *  them on the viewport itself. What is left is one ~3KB script.
- *
- *  A missing section (the SSR detail routes render a different body) is a silent
- *  no-op.
- */
+// Wait until the universe rail is near the screen before parsing its catalogue.
+// Nested frames can ignore rootMargin, so keep the idle path there.
 window.addEventListener('load', function () {
-  if (!document.getElementById('cinematic-universes')) return;
-  /*  Idle after load rather than a flat 2s timer. The timer version fired at a
-   *  fixed moment whether or not the main thread was still finishing the feed
-   *  paint, and on a slow phone 2s after load is frequently mid-paint. Idle also
-   *  keeps this out of the window Datadog RUM watches to decide the view has
-   *  stopped loading - see the note on the pwa-install fallback above. The
-   *  timeout is the floor: the row still fills on engines that never report idle. */
-  var pulled = false;
+  var section = document.getElementById('cinematic-universes');
+  if (!section) return;
+  var pulled = false, observer;
   function pull() {
     if (pulled) return;
     pulled = true;
+    if (observer) observer.disconnect();
     var s = document.createElement('script');
     s.src = '/universes-rail.js?v=6';
     s.async = true;
     document.head.appendChild(s);
   }
-  if ('requestIdleCallback' in window) requestIdleCallback(pull, { timeout: 5000 });
+  if (window.top === window && 'IntersectionObserver' in window) {
+    observer = new IntersectionObserver(function (entries) {
+      if (entries.some(function (entry) { return entry.isIntersecting; })) pull();
+    }, {rootMargin:'480px 0px'});
+    observer.observe(section);
+  } else if ('requestIdleCallback' in window) requestIdleCallback(pull, { timeout: 5000 });
   else setTimeout(pull, 2000);
 });
 </script>
 <script>
-/* WhatsApp share button + voice search (/mz-extras.js): idle after load, like the
-   universes rail, so neither costs the first paint. See that file's header. */
+/* WhatsApp share button and voice search load in idle time. */
 window.addEventListener('load', function () {
   var pulled = false;
   function pull() {
@@ -2131,18 +2101,28 @@ window.addEventListener('load', function () {
 });
 </script>
 <script>
-/* Viewer reviews above "More Like This" (/reviews.js): idle after load, like
-   mz-extras.js. It mounts itself into whichever title page is open. */
-window.addEventListener('load', function () {
+// Load the review UI once, on the first title open (including direct links).
+(function () {
+  var overlay = document.getElementById('modal-overlay');
+  if (!overlay) return;
+  var observer, loading = false;
   function pull() {
+    if (loading || (observer && !overlay.classList.contains('open'))) return;
+    loading = true;
     var s = document.createElement('script');
-    s.src = '/reviews.js?v=2';
+    s.src = '/reviews.js?v=5';
     s.async = true;
+    s.fetchPriority = 'low';
+    s.onload = function () { if (observer) observer.disconnect(); };
+    s.onerror = function () { loading = false; s.remove(); };
     document.head.appendChild(s);
   }
-  if ('requestIdleCallback' in window) requestIdleCallback(pull, { timeout: 4000 });
-  else setTimeout(pull, 1500);
-});
+  if (window.MutationObserver) {
+    observer = new MutationObserver(pull);
+    observer.observe(overlay, {attributes:true, attributeFilter:['class']});
+  }
+  pull();
+})();
 </script>
 <script>
 // ── Loader dismissal ─────────────────────────────────────────────────────────

@@ -8,15 +8,15 @@ The side panel has **Chat** and **People** tabs. Chat and emoji reactions are li
 
 The room checks playback automatically. **Auto sync** on the selected server means the player has reported its state. The guest badge shows **In sync** only when the time, playback state and speed agree with the room within tolerance. The header shows an estimate of round-trip network latency, separate from playback drift.
 
-**Playback sources** gives hosts three choices without a browser extension. Guests can select OmniPlay or Local Video on their own device. **Use host source** returns to the room default. A host change switches the default for current viewers and late arrivals. Only one player loads per device.
+**Playback servers** lists OmniPlay 4K, Flicky Stream, 4K Ultra HD, MultiLang HD, Phantom Multi and Hindi Dub 4K. The host sets the default for current viewers and late arrivals. Guests can choose another server on their own device and select **Use host server** to follow again. Only one player loads per device.
 
-**OmniPlay 4K** uses the [VidRift control API](https://vidrift.net/docs/). Hosts and guests can use this player together. Start another room when changing episodes.
+**OmniPlay 4K** uses the [VidRift control API](https://vidrift.net/docs/) for built-in sync. Use matching editions and start another room when changing episodes.
 
-**Local Video** uses a browser video player. Each person selects a matching file on their own device. Files and filenames stay local. Changing the room to Local Video prompts guests to choose their copy. A late joiner can select their file and catch up to the host. Select Local Video again to replace a file.
+### Desktop helper for the other five servers
 
-### Pro Stream for hosts
+The repository includes a Chromium extension in [party-bridge](party-bridge). To test it on a desktop, open `chrome://extensions`, enable Developer mode, select **Load unpacked**, choose that folder and reload the party page. Every participant using an alternate embed needs it on their own browser. Deploying the site does not install the extension.
 
-The [VidLink event API](https://vidlink.pro/) reports playback events to the parent page. The host can choose **Pro Stream** to send play, pause and seek events to the room. Guests follow on OmniPlay by default, including when they join late. This combination needs no extension. The two providers must both have the same edition and the host should use normal speed. VidLink can use its own saved position on reload. The first reported position becomes the room position. If playback is unavailable or events never arrive, select OmniPlay.
+The helper supports one visible HTML video in a direct Flicky Stream, 4K Ultra HD, MultiLang HD, Phantom Multi or Hindi Dub 4K frame on the listed origins. It listens to the direct parent at MovieZone or the local development site. No room keys, chat, media files or player URLs pass through it. The site accepts samples only from the selected frame and origin. A nested cross-origin player or a player without an accessible video may not respond. While the party is in the foreground, a missing helper is normally detected in about five seconds after frame load. The check allows additional time for loading video. If control messages stop arriving, MovieZone shows a notice and switches to OmniPlay. Failure on the host changes the room server, while failure on a guest changes only that device. A fallback is playback from OmniPlay and depends on that provider having the same title. When OmniPlay itself is unavailable, the room keeps chat open and reports the problem.
 
 ### Other watch page providers
 
@@ -26,7 +26,7 @@ A new full guest player needs a documented way to read its time and apply play, 
 
 - Run `npm ci`, `npm start`, and open the site at `http://localhost:3001`. Use separate browser profiles for testing. A localhost link is only usable on the same machine.
 - Run `npm run test:party` for real Socket.IO and legacy WebSocket clients against an ephemeral local server. Set `PARTY_TEST_URL` to an isolated local Worker origin to exercise the same tests against that runtime.
-- With Python packages `av` and `playwright` and Playwright Chromium installed, run `python scripts/watch-party-browser.py` from the project root. This offline test uses real Socket.IO rooms, a generated silent WebM, simulated OmniPlay and Pro Stream frames, and a local file picker. It verifies host controls, late joins, guest correction, network recovery, typing, messages and switching sources without extensions. It does not verify third-party availability.
+- With Python packages `av` and `playwright` and Playwright Chromium installed, run `python scripts/watch-party-browser.py` from the project root. This offline test uses real Socket.IO rooms, the unpacked helper and a generated silent WebM in six simulated provider frames. It verifies host controls, guest correction, network recovery, typing, messages and automatic fallback to OmniPlay. It does not verify third-party availability.
 - On a Node host, expose HTTPS and pass WebSocket upgrades, the original Host, Origin, and Sec-WebSocket-Protocol headers through to `/api/party-io/` including its query string, and `/api/watch-party` for older WebSocket clients. Use a single Node process for rooms or route all connections for the same room to one process. Ordinary round-robin PM2 clustering splits rooms.
 - On Cloudflare, deploy the Worker with the included `WATCH_PARTY` Durable Object binding and `party-v1` migration in `wrangler.jsonc`. Each room has a dedicated object. The Worker uses the standard WebSocket API with active in-memory sessions. Open connections may incur duration charges. Evaluate connection limits and edge rate limiting before broad rollout.
 - A static or Vercel-only deployment needs a WebSocket-capable backend on the same origin for `/api/party-io/`.

@@ -1,10 +1,13 @@
 'use strict';
 /*  Reviews on the Node server. Shares every rule with the Worker through
  *  review-core.js.
- *    GET  /api/reviews?type=movie&id=<tmdb id>   list + rating summary
+ *    GET  /api/reviews?type=movie&id=<tmdb id>   one page + rating summary
+ *         &sort=newest|helpful|rating &filter=all|5|4|nospoiler|tag:<key>
+ *         &offset=<n> &limit=<1-20>              (see pageQuery in review-core.js)
  *    POST /api/reviews                           submit (MongoDB + Brevo email)
  *    POST /api/reviews/helpful   { id }          one helpful vote
  *    POST /api/reviews/report    { id, reason }  report to the owner
+ *    POST /api/reviews/issue                     website issue, emailed only
  *    WS   /api/reviews/live?type=&id=            new reviews, votes, viewer count
  *
  *    const reviews = registerReviewRoutes(app, { getDatabase });
@@ -51,13 +54,16 @@ function registerReviewRoutes(app, { getDatabase, env = process.env, fetchImpl, 
 
   app.get('/api/reviews', async (req, res) => {
     const params = new URLSearchParams({ type: String(req.query.type || 'movie'), id: String(req.query.id || '') });
-    send(res, await core.getReviews({ params, getCollection, log }));
+    for (const name of ['sort', 'filter', 'offset', 'limit']) {
+      if (typeof req.query[name] === 'string') params.set(name, req.query[name]);
+    }
+    send(res, await core.getReviews({ params, getCollection, cache: guards.stats, log }));
   });
 
   app.post('/api/reviews', async (req, res) => {
     if (!guardOrigin(req, res)) return;
     send(res, await core.submitReview({
-      body: req.body, ip: req.ip, limiter: guards.submit, getCollection, broadcast, env, fetchImpl: mail, log
+      body: req.body, ip: req.ip, limiter: guards.submit, getCollection, broadcast, cache: guards.stats, env, fetchImpl: mail, log
     }));
   });
 
@@ -69,6 +75,14 @@ function registerReviewRoutes(app, { getDatabase, env = process.env, fetchImpl, 
   app.post(core.REPORT_PATH, async (req, res) => {
     if (!guardOrigin(req, res)) return;
     send(res, await core.reportReview({ body: req.body, ip: req.ip, guards, getCollection, env, fetchImpl: mail, log }));
+  });
+
+  // Website issues are emailed to the owner and never stored.
+  app.post(core.ISSUE_PATH, async (req, res) => {
+    if (!guardOrigin(req, res)) return;
+    send(res, await core.submitIssue({
+      body: req.body, ip: req.ip, agent: req.headers['user-agent'], limiter: guards.issue, env, fetchImpl: mail, log
+    }));
   });
 
   return {

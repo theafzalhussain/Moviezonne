@@ -204,8 +204,30 @@ html[data-mz-tv="true"] #navbar { transform: translateZ(0); }
 
   function measureCards() {
     measureQueued = false;
-    const h = sampleMax('movie-card', 12);
-    const u = sampleMax('upcoming-card', 8);
+    if (typeof IntersectionObserver !== 'function') {
+      recordSizes(sampleMax('movie-card', 12), sampleMax('upcoming-card', 8));
+      return;
+    }
+    // The first observer delivery includes geometry even for offscreen cards.
+    // Reuse the browser's layout instead of forcing it during a grid append.
+    const samples = new IntersectionObserver(entries => {
+      samples.disconnect();
+      let movies = 0, upcoming = 0;
+      for (const entry of entries) {
+        if (!entry.target.isConnected) continue;
+        const height = Math.round(entry.boundingClientRect.height);
+        if (entry.target.classList.contains('movie-card')) movies = Math.max(movies, height);
+        else upcoming = Math.max(upcoming, height);
+      }
+      recordSizes(movies, upcoming);
+    });
+    for (const [name, limit] of [['movie-card',12], ['upcoming-card',8]]) {
+      const nodes = document.getElementsByClassName(name);
+      for (let i = 0; i < nodes.length && i < limit; i++) samples.observe(nodes[i]);
+    }
+  }
+
+  function recordSizes(h, u) {
     let grew = false;
     if (h > 40 && h > seenCardH) { seenCardH = h; grew = true; }
     if (u > 40 && u > seenUpcomingH) { seenUpcomingH = u; grew = true; }
