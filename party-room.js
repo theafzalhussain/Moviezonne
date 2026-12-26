@@ -8,7 +8,7 @@ function allowParty(origin, host, protocol) {
 }
 
 // Only public player identifiers travel over the socket, never iframe URLs.
-const sources = new Set(['omni','flicky','ultra','multi','phantom','hindi']);
+const sources = new Set(['omni','pro','local']);
 const integer = (n, max) => Number.isSafeInteger(n) && n > 0 && n <= max;
 function mediaFor(m) {
   if (!m || !integer(m.id, 2147483647)) return null;

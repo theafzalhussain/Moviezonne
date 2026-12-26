@@ -11,11 +11,11 @@
 <link rel="preload" href="/fonts/outfit-latin-var.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preconnect" href="https://image.tmdb.org" crossorigin>
 <link rel="preconnect" href="https://embed.vidrift.net">
-<link rel="stylesheet" href="/party.css?v=8">
+<link rel="stylesheet" href="/party.css?v=10">
 <script defer src="/socket.io.min.js?v=4.8.4"></script>
 <script defer src="/party-sync.js?v=4"></script>
 <script defer src="/party-bridge/media.js?v=1"></script>
-<script defer src="/party.js?v=7"></script>
+<script defer src="/party.js?v=9"></script>
 </head>
 <body>
 <header class="top">
@@ -160,20 +160,16 @@
 
       <section class="sources" aria-labelledby="sourceTitle">
         <div class="sourceHead">
-          <h2 id="sourceTitle">Playback servers</h2>
-          <button id="follow" hidden>Use host server</button>
+          <h2 id="sourceTitle">Playback sources</h2>
+          <button id="follow" hidden>Use host source</button>
         </div>
-        <div id="sources" role="group" aria-label="Playback servers"></div>
+        <div id="sources" role="group" aria-label="Playback sources"></div>
         <p id="sourceNote" aria-live="polite"></p>
+        <input id="picker" type="file" accept="video/*" hidden>
         <details class="options">
-          <summary>Playback options</summary>
-          <p>OmniPlay and matching local videos follow the host automatically. The other five servers use the MovieZone desktop helper when a compatible video is available. If a player cannot sync, MovieZone switches to OmniPlay and shows the change. If playback is blocked, press play inside the player. Both viewers need access to the same title.</p>
-          <p>You can also choose the same video on each device. Files stay on your device.</p>
-          <div class="row">
-            <button id="file">Choose local video</button>
-            <input id="picker" type="file" accept="video/*" hidden>
-            <button id="embed" hidden>Return to room player</button>
-          </div>
+          <summary>How auto sync works</summary>
+          <p>OmniPlay follows the host automatically. With Pro Stream, the host controls playback and guests follow on OmniPlay. Use normal speed and the same edition. If your browser blocks autoplay, press play once.</p>
+          <p>For Local Video, each person selects the same file on their device. Only playback information is shared. Choose Local Video again to change files.</p>
         </details>
       </section>
     </div>

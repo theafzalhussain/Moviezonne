@@ -216,24 +216,28 @@ test('Code collision, custom seats, chat, readiness, host moderation and reconne
   host.sendParty({op:'leave'});
 });
 
-test('Party buttons match the first six watch page players for movies and TV',()=>{
+test('Party offers two watch page players and private local playback for movies and TV',()=>{
   const fs=require('node:fs'), vm=require('node:vm');
   const source=fs.readFileSync(require.resolve('./moviezone-player.js'),'utf8');
   const watch=vm.runInNewContext(source.slice(source.indexOf('const playerSources = ['),source.indexOf('let currentSourceIdx = 0;'))+
     ';playerSources',{currentModalMovie:null,isAnimeContent:()=>false});
   const orderStart=source.indexOf('const order = [',source.indexOf('function renderExternalSources('));
-  const order=vm.runInNewContext(source.slice(orderStart,source.indexOf('];',orderStart)+2)+'order.slice(0,6)');
+  const order=vm.runInNewContext(source.slice(orderStart,source.indexOf('];',orderStart)+2)+'order');
   const party=fs.readFileSync(require.resolve('./party.js'),'utf8');
   const {sources,playerURL}=vm.runInNewContext(party.slice(party.indexOf('  const sources = ['),party.indexOf('  function playerFrame('))+
     ';({sources,playerURL})');
-  assert.deepEqual(Array.from(sources,p=>p[1]),Array.from(order));
+  assert.equal(order.length,12);
+  assert.deepEqual(Array.from(sources,p=>p[1]),['OmniPlay 4K','Pro Stream','Local Video']);
   for (const m of [{type:'movie',id:123},media]) {
     for (const [key,name] of sources) {
+      if (key==='local') {
+        assert.equal(playerURL(key,m),undefined);
+        continue;
+      }
       const expected=watch.find(source=>source.name===name).url(m.id,'hi',m.type,m.season,m.episode);
       assert.equal(playerURL(key,m),expected.replace('autoplay=1','autoplay=0'));
     }
   }
-  assert.equal(playerURL('multi',media,{genres:[{id:16}],original_language:'ja'}),'https://vidnest.fun/tv/23/2/8');
 });
 
 test('Only the host switches the room player and late joins get the selected source',{timeout:12000},async t=>{
@@ -244,7 +248,7 @@ test('Only the host switches the room player and late joins get the selected sou
   const playing=guest.next('play');
   host.sendParty({op:'play',playing:true,time:40,rate:1});
   await playing;
-  for (const source of ['flicky','ultra','multi','phantom','hindi']) {
+  for (const source of ['pro','local']) {
     const next=guest.next('source');
     host.sendParty({op:'source',source});
     const {state}=await next;
@@ -252,13 +256,15 @@ test('Only the host switches the room player and late joins get the selected sou
     assert.equal(state.playing,false);
     assert.ok(state.time>=40);
   }
-  const invalid=host.next('notice');
-  host.sendParty({op:'source',source:'https://invalid.example'});
-  await invalid;
+  for (const source of ['flicky','ultra','multi','phantom','hindi','https://invalid.example']) {
+    const invalid=host.next('notice');
+    host.sendParty({op:'source',source});
+    assert.equal((await invalid).text,'Unknown server.');
+  }
   const late=await socketClient(t,base,id,{op:'join'});
-  assert.equal(late.first.state.source,'hindi');
+  assert.equal(late.first.state.source,'local');
   const closed=once(guest,'party:close');
-  guest.sendParty({op:'source',source:'multi'});
+  guest.sendParty({op:'source',source:'pro'});
   assert.equal((await closed)[0].code,4001);
   const back=late.next('source');
   host.sendParty({op:'source',source:'omni'});
@@ -271,12 +277,12 @@ test('host clock, bounded latency and source-specific controls survive reconnect
   const host=await socketClient(t,base,id,{op:'create',media,key:hostKey});
   const join={op:'join',pass:randomBytes(16).toString('hex')};
   const guest=await socketClient(t,base,id,join);
-  for (const source of ['flicky','ultra','multi','phantom','hindi','omni']) {
+  for (const source of ['pro','local','omni']) {
     const selected=guest.next('source');
     host.sendParty({op:'source',source});
     const session=await selected;
     const received=guest.next('play');
-    host.sendParty({op:'play',source:source==='omni'?'multi':'omni',time:999,playing:true,rate:1});
+    host.sendParty({op:'play',source:source==='omni'?'local':'omni',time:999,playing:true,rate:1});
     host.sendParty({op:'play',source,time:25,playing:true,rate:1.25,sampledAt:1});
     const play=await received;
     assert.equal(play.rev,session.rev+1);

@@ -161,7 +161,7 @@ body.theater aside{position:static;height:min(560px,70vh)}
 .stage{position:relative;overflow:hidden;border:1px solid var(--line);border-bottom:0;border-radius:var(--r) var(--r) 0 0;background:#000;
   box-shadow:0 24px 70px #0009}
 #screen{width:100%;aspect-ratio:16/9;max-height:74vh;background:#000 radial-gradient(circle at 50% 50%,#1b1b27,#000 70%)}
-#screen:empty{display:grid;place-items:center}
+#screen:empty,#screen:has(>button){display:grid;place-items:center}
 #screen:empty:before{content:"";width:38px;height:38px;border-radius:50%;border:3px solid #ffffff1f;border-top-color:var(--accent);animation:spin .9s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 iframe,video{display:block;width:100%;height:100%;border:0}
@@ -300,13 +300,13 @@ aside{position:relative;align-self:stretch;display:flex;flex-direction:column;mi
 #sources button[aria-pressed=true]{background:var(--tint);color:var(--accent);border-color:var(--accent)}
 #sources button[aria-pressed=true]:after{background:var(--accent);border-color:transparent;box-shadow:0 0 10px var(--edge)}
 #sources small{grid-column:1/-1;font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:#aeabbd}
+#sources:has([data-source=pro][hidden]){grid-template-columns:repeat(2,minmax(0,1fr))}
 #sources button[data-sync=ready] small{color:#86ebc6}
 #sources button[data-sync=checking] small{color:var(--accent)}
 #sources button[data-sync=missing] small{color:var(--warn)}
 #sourceNote{margin:12px 0 0;font-size:13px;color:#c6c4d2}
 .options{margin-top:14px;padding-top:12px;border-top:1px solid var(--line);color:#bcb9c9;font-size:14px}
 .options summary{padding:2px 0}
-.options .row{justify-content:flex-start}
 
 /* ── Confirm dialog ─────────────────────────────────────── */
 #ask{width:min(92vw,400px);padding:22px;border:1px solid var(--edge);border-radius:20px;background:#13131c;color:var(--text);box-shadow:0 30px 90px #000c}
@@ -381,6 +381,7 @@ aside{position:relative;align-self:stretch;display:flex;flex-direction:column;mi
  [role=tabpanel]{padding:10px 10px 12px}
  .sources{margin-inline:3%}
  #sources{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+ #sources button[data-source=pro]:not([hidden]) + button{grid-column:1/-1}
  #sources button{padding:11px 10px;font-size:13px}
  #floaters span{font-size:26px}
  #message{font-size:16px!important}
@@ -392,4 +393,4 @@ aside{position:relative;align-self:stretch;display:flex;flex-direction:column;mi
  #copyCode{width:100%;display:flex;justify-content:space-between}
  #emojiPanel{grid-template-columns:repeat(6,1fr)}
 }
-@media(max-width:310px){#sources{grid-template-columns:100%}}
+@media(max-width:310px){#sources,#sources:has([data-source=pro][hidden]){grid-template-columns:100%}}

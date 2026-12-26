@@ -3,9 +3,7 @@ Real Socket.IO and HTML video, isolated test frames in place of provider content
 """
 import base64
 import io
-import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -41,8 +39,7 @@ def test_video():
     return '<video controls src="data:video/webm;base64,' + base64.b64encode(output.getvalue()).decode() + '"></video>'
 
 
-# Model the documented iframe messages only. Other players use the actual
-# unpacked extension with their HTML video and no injected controls in the page.
+# Model only the documented iframe messages.
 OMNI = """<script>
 const v = document.querySelector('video');
 const report = () => parent.postMessage({type:'vidrift:state',tmdbId:123,
@@ -58,10 +55,34 @@ onmessage = ({data:d}) => {
 </script>"""
 
 
+# The Pro Stream fixture can only publish player events. It never consumes
+# commands. This verifies that guest playback uses its own controllable frame.
+PRO = """<script>
+const v = document.querySelector('video');
+const parts = location.pathname.split('/');
+const publish = (event, fields={}) => parent.postMessage({
+    type:'PLAYER_EVENT',data:{event,currentTime:v.currentTime,mtmdbId:Number(parts[2]),
+    mediaType:parts[1],season:Number(parts[3]),episode:Number(parts[4]),...fields}
+},'*');
+for (const event of ['play','pause','seeked','ended','timeupdate']) v.addEventListener(event,()=>publish(event));
+const q = new URLSearchParams(location.search);
+v.addEventListener('loadedmetadata',()=>{
+    if(q.has('startAt')) v.currentTime=Number(q.get('startAt'));
+    if(q.get('autoplay')==='true') v.play();
+});
+</script>"""
+
+
 def check(browser, origin):
     errors = []
     video = test_video()
-    unavailable = set()
+    local_file = {'name':'demo.webm', 'mimeType':'video/webm',
+                  'buffer':base64.b64decode(video.split('base64,',1)[1].split('"')[0])}
+
+    def choose_file(page, selector):
+        with page.expect_file_chooser() as chooser:
+            page.locator(selector).click()
+        chooser.value.set_files(local_file)
 
     def visit(width, link):
         page = browser.new_page()
@@ -71,21 +92,24 @@ def check(browser, origin):
 
         def handle(route):
             domain = urlsplit(route.request.url).hostname
-            body = video + (OMNI if domain == 'embed.vidrift.net' else '')
-            if (width, domain) in unavailable:
-                body = '<p>Player unavailable</p>'
+            body = video + {'embed.vidrift.net':OMNI, 'vidlink.pro':PRO}.get(domain, '')
             route.fulfill(content_type='text/html', body=body)
         page.route('https://**/*', handle)
         page.goto(link)
         page.locator('#start').click()
-        page.locator('#screen iframe').wait_for()
-        assert page.locator('[data-source]').count() == 6
+        page.locator('#sources [aria-pressed=true]').wait_for()
+        is_host = '#join=' not in link
+        assert page.locator('[data-source]:visible').count() == (3 if is_host else 2)
+        assert page.locator('[data-source=pro]').is_visible() == is_host
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         assert page.locator('#resync').count() == 0
         return page
 
     def player(page, key):
         page.locator(f'[data-source="{key}"][aria-pressed=true][data-sync=ready]').wait_for(timeout=18000)
+        if key == 'local':
+            assert page.locator('iframe').count() == 0
+            return page
         assert page.locator('iframe').count() == 1
         return page.locator('#screen iframe').element_handle().content_frame()
 
@@ -98,12 +122,64 @@ def check(browser, origin):
     def command(frame, expr):
         frame.evaluate("v => " + expr, frame.query_selector('video'))
 
+    for route in ('movie/123','tv/123/2/3'):
+        host = visit(1366, origin+'/party.html#'+route)
+        guest = visit(320, host.url)
+        host.locator('[data-source=pro]').click()
+        pro = host.locator('iframe[src*="vidlink.pro"]')
+        pro.wait_for()
+        h = pro.element_handle().content_frame()
+        wait(h, 'v.readyState>=2')
+        assert urlsplit(h.url).path == '/'+route
+        command(h, 'v.play()')
+        player(host,'pro')
+        g = player(guest,'omni')
+        assert urlsplit(g.url).hostname == 'embed.vidrift.net'
+        wait(g, '!v.paused')
+        command(h, 'v.currentTime=19')
+        wait(g, 'v.currentTime>=18.9')
+        command(h, 'v.pause()')
+        wait(g, 'v.paused')
+        command(h, 'v.currentTime=11')
+        wait(g, 'Math.abs(v.currentTime-11)<.1')
+        late = visit(768, host.url)
+        follower = player(late,'omni')
+        wait(follower, 'v.paused && Math.abs(v.currentTime-11)<.1')
+        command(h, 'v.play()')
+        for frame in (g,follower):
+            wait(frame, '!v.paused')
+            assert abs(position(h)-position(frame)) < .3
+        # A host reconnect has to re-create its read-only iframe.
+        session = host.context.new_cdp_session(host)
+        session.send('Network.enable')
+        conditions = {'latency':0,'downloadThroughput':-1,'uploadThroughput':-1}
+        session.send('Network.emulateNetworkConditions', dict(conditions, offline=True))
+        host.locator('#connection.live').wait_for(state='detached')
+        wait(g, 'v.paused')
+        session.send('Network.emulateNetworkConditions', dict(conditions, offline=False))
+        host.locator('#connection.live').wait_for()
+        pro.wait_for()
+        h = pro.element_handle().content_frame()
+        wait(h, 'v.readyState>=2 && v.currentTime>=10')
+        command(h, 'v.play()')
+        wait(g, '!v.paused')
+        host.locator('[data-source=omni]').click()
+        player(host,'omni')
+        wait(g, '!v.paused && v.currentTime>=10')
+        for page in (host,guest,late):
+            page.close()
+        print('Pro Stream host + OmniPlay guests OK',route,flush=True)
+
     host = visit(1366, origin+'/party.html#movie/123')
     guest = visit(320, host.url)
-    session = browser.new_cdp_session(guest)
+    session = guest.context.new_cdp_session(guest)
     session.send('Network.enable')
-    for key in ('omni','flicky','ultra','multi','phantom','hindi'):
-        host.locator(f'[data-source="{key}"]').click()
+    for key in ('omni','local'):
+        if key == 'local':
+            choose_file(host, '[data-source=local]')
+            choose_file(guest, '#screen button')
+        else:
+            host.locator('[data-source=omni]').click()
         h, g = player(host,key), player(guest,key)
         wait(h, 'v.readyState>=2')
         wait(g, 'v.readyState>=2')
@@ -147,38 +223,29 @@ def check(browser, origin):
         assert abs(position(h)-position(g)) < .25
         print(key, 'play, seek, rate, pause, resume, chat, reconnect OK. Sample drift',round(drift,3), flush=True)
 
-    # Guest loses its own controls, then the host tries an unreachable embed.
-    unavailable.add((320,'www.viduki.net'))
-    guest.locator('[data-source=ultra]').click()
-    guest.locator('iframe[src*="viduki"]').wait_for()
-    g = player(guest,'omni')
-    assert not h.is_detached()
-    wait(g, '!v.paused && v.currentTime>8')
-    assert abs(position(h)-position(g)) < .3
-    unavailable.add((1366,'player.vidzee.wtf'))
-    host.locator('[data-source=flicky]').click()
-    host.locator('iframe[src*="vidzee"]').wait_for()
+    late = visit(768, host.url)
+    choose_file(late, '#screen button')
+    follower = player(late,'local')
+    wait(follower, '!v.paused && v.currentTime>30')
+    assert abs(position(h)-position(follower)) < .3
+    host.locator('[data-source=omni]').click()
     h, g = player(host,'omni'), player(guest,'omni')
-    wait(g, '!v.paused && v.currentTime>8')
+    wait(g, '!v.paused && v.currentTime>30')
     assert abs(position(h)-position(g)) < .3
+    player(late,'omni')
     host.locator('#leave').click()
     host.locator('#askOk').click()
     guest.get_by_text('Party closed',exact=True).wait_for()
     assert not errors, errors
-    print('Guest fallback, room fallback and host close OK')
+    print('Local late join, return to OmniPlay and host close OK')
 
 
 def main():
     proc = subprocess.Popen(['node','-e',SERVER], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
         origin = 'http://127.0.0.1:'+proc.stdout.readline().decode().strip()
-        with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
-            folder = shutil.copytree(ROOT/'party-bridge', Path(tmp)/'helper')
-            src = folder/'controls.js'
-            src.write_text(src.read_text().replace('http://localhost:3001',origin))
-            browser = pw.chromium.launch_persistent_context('', channel='chromium', headless=True, args=[
-                '--autoplay-policy=no-user-gesture-required', '--disable-extensions-except='+str(folder),
-                '--load-extension='+str(folder)])
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(channel='chromium', args=['--autoplay-policy=no-user-gesture-required'])
             try:
                 check(browser,origin)
             finally:
