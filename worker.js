@@ -40,6 +40,9 @@
 import seo from './seo-ssr.js';
 import party from './party-room.js';
 import partyEngine from './party-engine.js';
+/*  Reviews: the MongoDB client and the live viewers both live in one Durable
+ *  Object. See review-hub.js and review-core.js. */
+import reviewHub from './review-hub.js';
 
 /*  Per-platform OTT charts. Imported the same way seo-ssr.js is — a CommonJS
  *  module that the bundler resolves — so one implementation serves both the
@@ -3101,6 +3104,32 @@ export class WatchParty {
   }
 }
 
+export class ReviewHub extends reviewHub.ReviewHub {}
+
+/*  /api/reviews (GET list, POST submit), /api/reviews/helpful and
+ *  /api/reviews/report (POST) and /api/reviews/live (WebSocket). All are
+ *  answered by the single ReviewHub object, which holds the MongoDB
+ *  connection and the sockets. Writes and sockets must come from this site. */
+const REVIEW_PATHS = new Set(['/api/reviews', '/api/reviews/live', '/api/reviews/helpful', '/api/reviews/report']);
+async function handleReviews(request, env, url) {
+  const live = url.pathname === '/api/reviews/live';
+  if (live) {
+    if (request.method !== 'GET' || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+      return new Response('WebSocket required', { status: 426 });
+    }
+  } else if (url.pathname === '/api/reviews' ? request.method !== 'GET' && request.method !== 'POST' : request.method !== 'POST') {
+    return json({ error: 'Method not allowed' }, 405);
+  }
+  if ((live || request.method === 'POST') && request.headers.get('Origin') !== url.origin) {
+    return json({ error: 'Forbidden' }, 403);
+  }
+  if (request.method === 'POST' && Number(request.headers.get('Content-Length') || 0) > 16384) {
+    return json({ error: 'Review is too long.' }, 413);
+  }
+  if (!env.REVIEWS) return json({ error: 'Reviews are not configured.' }, 503);
+  return env.REVIEWS.get(env.REVIEWS.idFromName('reviews')).fetch(request);
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -3109,6 +3138,10 @@ export default {
     // SEO: www → non-www 301 redirect
     if (url.hostname === 'www.moviezone.dev') {
       return Response.redirect(`https://moviezone.dev${url.pathname}${url.search}`, 301);
+    }
+
+    if (REVIEW_PATHS.has(url.pathname)) {
+      return handleReviews(request, env, url);
     }
 
     if (url.pathname === '/api/watch-party' || url.pathname === '/api/party-io/') {

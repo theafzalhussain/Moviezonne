@@ -141,3 +141,6 @@ party-node.js
 party-room.js
 WATCH-PARTY.md
 party-engine.js
+review-core.js
+review-node.js
+review-hub.js

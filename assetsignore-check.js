@@ -43,6 +43,9 @@ const BROWSER_NEEDS = [
   'mz-pwa.min.js',
   'collections-hub.min.js',
   'mz-extras.js',
+  /*  Title reviews, injected by index.html at idle. Excluding it removes the
+   *  review section from every title page. */
+  'reviews.js',
   'robots.txt', 'sitemap.xml', 'llms.txt',
   'moviezone-logo.webp', 'moviezone-logo.png',
   'icon-192.png', 'icon-512.png', 'icon-192.webp', 'icon-512.webp',
@@ -64,7 +67,9 @@ const MUST_NOT_SHIP = [
   'package.json', 'package-lock.json', 'wrangler.jsonc',
   'scripts/build-sitemap-cache.js', 'scripts/app-source.cjs', 'scripts/build-app.cjs',
   'tv-perf.js', 'collections-hub.js', 'mz-pwa.js',
-  'moviezone-player.js', '.mz-app-build-interrupted/moviezone.min.js'
+  'moviezone-player.js', '.mz-app-build-interrupted/moviezone.min.js',
+  // Server-side review code and its tests: the Worker bundles them, nobody fetches them.
+  'review-core.js', 'review-node.js', 'review-hub.js', 'reviews.test.js'
 ];
 
 // ── gitignore-style matcher ───────────────────────────────────────────────────

@@ -774,6 +774,9 @@ app.get('/api/push/stats', async (req, res) => {
   }
 });
 
+// ── TITLE REVIEWS ── MongoDB + Brevo email + live WebSocket. See review-core.js.
+const reviews = require('./review-node').registerReviewRoutes(app, { getDatabase });
+
 /* NodeCache's maxKeys rejects writes (even replacement of an existing key),
  * rather than evicting. A successful upstream response must not become a 500
  * because a cache is full. Evict the least-recently-written entry synchronously
@@ -1431,6 +1434,7 @@ if (require.main === module) {
   });
 
   const stopParty = require('./party-node').attachParty(server);
+  const stopReviews = reviews.attach(server);
   // Re-measure periodically so we hop back to the primary host once the ISP/network recovers.
   const hostProbeTimer = setInterval(() => {
     probeTmdbHosts({ samples: 2, quiet: true }).catch(() => {});
@@ -1444,6 +1448,7 @@ if (require.main === module) {
   process.on('SIGINT', () => {
     console.log(`🛑 PM2 stopping worker PID: ${process.pid}. Closing connections gracefully...`);
     stopParty();
+    stopReviews();
     clearInterval(notificationTimer);
     clearInterval(hostProbeTimer);
     server.close(() => {

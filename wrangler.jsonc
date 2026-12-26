@@ -3,9 +3,16 @@
   "name": "moviezonne",
   "main": "worker.js",
   "durable_objects": {
-    "bindings": [{ "name": "WATCH_PARTY", "class_name": "WatchParty" }]
+    "bindings": [
+      { "name": "WATCH_PARTY", "class_name": "WatchParty" },
+      // One object holds the MongoDB client and every live review socket (review-hub.js).
+      { "name": "REVIEWS", "class_name": "ReviewHub" }
+    ]
   },
-  "migrations": [{ "tag": "party-v1", "new_sqlite_classes": ["WatchParty"] }],
+  "migrations": [
+    { "tag": "party-v1", "new_sqlite_classes": ["WatchParty"] },
+    { "tag": "reviews-v1", "new_sqlite_classes": ["ReviewHub"] }
+  ],
   "compatibility_date": "2026-08-17",
   "compatibility_flags": ["nodejs_compat"],
 
@@ -196,4 +203,11 @@
   // Reuse the SAME VAPID pair the Render deployment used. A new pair invalidates
   // every existing subscription: those browsers keep an applicationServerKey
   // bound to the old public key and their endpoints start answering 403.
+  //
+  // Reviews (review-hub.js) also need:
+  //   MONGODB_URI          the MongoDB Atlas connection string
+  //   BREVO_API_KEY        Brevo -> SMTP & API -> API keys
+  //   REVIEW_NOTIFY_EMAIL  the site owner's inbox for new reviews
+  //   BREVO_SENDER_EMAIL   optional; a sender verified in Brevo (defaults to
+  //                        REVIEW_NOTIFY_EMAIL)
 }

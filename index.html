@@ -2131,6 +2131,20 @@ window.addEventListener('load', function () {
 });
 </script>
 <script>
+/* Viewer reviews above "More Like This" (/reviews.js): idle after load, like
+   mz-extras.js. It mounts itself into whichever title page is open. */
+window.addEventListener('load', function () {
+  function pull() {
+    var s = document.createElement('script');
+    s.src = '/reviews.js?v=2';
+    s.async = true;
+    document.head.appendChild(s);
+  }
+  if ('requestIdleCallback' in window) requestIdleCallback(pull, { timeout: 4000 });
+  else setTimeout(pull, 1500);
+});
+</script>
+<script>
 // ── Loader dismissal ─────────────────────────────────────────────────────────
 // Deferred scripts run before DOMContentLoaded, so by the time this fires the
 // app shell is fully wired and the hero has its reserved 95vh box. There is

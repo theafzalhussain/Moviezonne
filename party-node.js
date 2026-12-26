@@ -22,7 +22,7 @@ function attachParty(server) {
   const sockets = new WebSocketServer({ noServer:true, maxPayload:1024, perMessageDeflate:false });
   server.on('upgrade', (req, socket, head) => {
     const id = req.headers['sec-websocket-protocol'];
-    if (req.url.startsWith('/api/party-io/')) return;
+    if (req.url.startsWith('/api/party-io/') || req.url.startsWith('/api/reviews/live')) return;
     if (req.url !== '/api/watch-party' || !allowParty(req.headers.origin, req.headers.host, id) ||
         sockets.clients.size >= 2048 || (!rooms.has(id) && rooms.size >= 512)) {
       return socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');

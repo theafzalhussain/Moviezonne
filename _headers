@@ -39,6 +39,9 @@
 /mz-extras.js
   Cache-Control: public, max-age=31536000, immutable
 
+/reviews.js
+  Cache-Control: public, max-age=31536000, immutable
+
 /search-plus.js
   Cache-Control: public, max-age=31536000, immutable
 
