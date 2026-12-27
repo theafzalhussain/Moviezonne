@@ -4,6 +4,11 @@
 const { EventEmitter } = require('node:events');
 const { Server } = require('socket.io');
 const { Socket, Transport } = require('engine.io');
+const { FRAME_MAX } = require('./party-room');
+
+// Matches party-node.js: room messages stay small, but voice signalling shares
+// this socket and a WebRTC description is a few kilobytes.
+const WIRE_MAX = FRAME_MAX + 2048;
 
 class WorkerTransport extends Transport {
   constructor(req, ws) {
@@ -11,7 +16,7 @@ class WorkerTransport extends Transport {
     this.ws = ws;
     this.writable = true;
     ws.addEventListener('message', ({data}) => {
-      if (typeof data !== 'string' || data.length > 2048) return this.close();
+      if (typeof data !== 'string' || data.length > WIRE_MAX) return this.close();
       this.onData(data);
     });
     ws.addEventListener('error', () => this.onError('WebSocket error'));
@@ -35,7 +40,7 @@ class WorkerTransport extends Transport {
 module.exports = function acceptPartySocket(ws,room) {
   if (!room.engine) {
     const engine = room.engine = new EventEmitter();
-    engine.opts = {transports:['websocket'],pingInterval:12000,pingTimeout:10000,maxHttpBufferSize:2048};
+    engine.opts = {transports:['websocket'],pingInterval:12000,pingTimeout:10000,maxHttpBufferSize:WIRE_MAX};
     engine.upgrades = () => [];
     const io = new Server({serveClient:false,connectTimeout:8000});
     io.bind(engine);

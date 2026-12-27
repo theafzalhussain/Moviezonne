@@ -210,7 +210,11 @@ function createIceProvider({ env = process.env, fetchImpl, log = console } = {})
 module.exports = { createIceProvider, STUN, MAX_TTL, MIN_TTL, DEFAULT_TTL, browserSafe, clean };
 
 // node party-ice.js — check the configured credentials without the server.
-if (require.main === module) {
+// Guarded so the Cloudflare bundle, which imports this module for the same
+// endpoint, never evaluates any of it.
+const isNodeCli = typeof process !== 'undefined' && process.versions && process.versions.node &&
+  typeof require !== 'undefined' && typeof module !== 'undefined' && require.main === module;
+if (isNodeCli) {
   try { require('dotenv').config({ quiet: true }); } catch {}
   const id = keyId(process.env), secret = keySecret(process.env);
   const provider = createIceProvider();

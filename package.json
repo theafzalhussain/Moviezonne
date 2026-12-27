@@ -59,7 +59,7 @@
   "homepage": "https://github.com/theafzalhussain/Moviezonne#readme",
   "dependencies": {
     "@datadog/browser-rum": "^7.8.0",
-    "@sentry/node": "^10.69.0",
+    "@sentry/node": "^10.78.2",
     "axios": "1.9.0",
     "axios-retry": "4.5.0",
     "clean-css-cli": "^4.0.12",
@@ -74,8 +74,6 @@
     "hls.js": "^1.7.5",
     "mongodb": "^7.5.0",
     "node-cache": "^5.1.2",
-    "peer": "^1.0.2",
-    "peerjs": "^1.5.5",
     "pm2": "^7.0.3",
     "socket.io": "^4.8.4",
     "socket.io-client": "^4.8.4",

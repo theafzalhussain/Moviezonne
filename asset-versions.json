@@ -76,12 +76,12 @@
     "sha256": "9bdd478c81c5fc97"
   },
   "discovery.js": {
-    "version": "7",
-    "sha256": "fcb26e2bbf7d0e3f"
+    "version": "8",
+    "sha256": "ae973b2a463060f9"
   },
   "discovery.css": {
-    "version": "6",
-    "sha256": "c75b268ba45443f4"
+    "version": "7",
+    "sha256": "a8263ec264aec4b9"
   },
   "collections-hub.min.js": {
     "version": "2",

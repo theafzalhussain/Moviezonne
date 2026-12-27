@@ -1510,7 +1510,6 @@ if (require.main === module) {
   });
 
   const stopParty = require('./party-node').attachParty(server);
-  require('./party-node').attachPartyPeer(app, server);
   const stopReviews = reviews.attach(server);
   // Re-measure periodically so we hop back to the primary host once the ISP/network recovers.
   const hostProbeTimer = setInterval(() => {

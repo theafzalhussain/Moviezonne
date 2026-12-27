@@ -6,9 +6,9 @@
 # The watch party needs FOUR things from a proxy that a default config does not
 # give it:
 #
-#   1. WebSocket upgrades passed through on /api/party-io/, /api/watch-party,
-#      /api/party-peer/ and /api/reviews/live. A proxy that drops Upgrade and
-#      Connection turns every one of these into a plain request and the room
+#   1. WebSocket upgrades passed through on /api/party-io/, /api/watch-party
+#      and /api/reviews/live. A proxy that drops Upgrade and Connection turns
+#      every one of these into a plain request and the room never connects.
 #      never connects.
 #   2. The original Host and Origin headers. party-room.js only accepts a socket
 #      whose Origin matches its Host, so a rewritten Host fails the room closed.
@@ -53,13 +53,13 @@ server {
 
     client_max_body_size 2m;
 
-    # ── Watch party sockets: rooms, legacy rooms, voice signalling, reviews ──
+    # ── Watch party sockets: rooms, legacy rooms, reviews ──
     #
-    # /api/party-peer/ carries WebRTC offers, answers and ICE candidates for
-    # voice chat. It is a separate endpoint from the room socket because a
-    # single session description is several kilobytes and the room socket
-    # rejects any frame over 1024 bytes.
-    location ~ ^/api/(party-io/|watch-party$|party-peer/|reviews/live$) {
+    # Voice and video signalling travels on the room socket itself, so there
+    # is no separate endpoint to forward. That socket does carry WebRTC
+    # session descriptions, which is why the buffering and timeout settings
+    # below matter more than they would for chat alone.
+    location ~ ^/api/(party-io/|watch-party$|reviews/live$) {
         proxy_pass http://moviezone;
         proxy_http_version 1.1;
 

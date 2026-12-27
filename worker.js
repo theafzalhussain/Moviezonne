@@ -39,7 +39,12 @@
  */
 import seo from './seo-ssr.js';
 import party from './party-room.js';
+import partyIce from './party-ice.js';
 import partyEngine from './party-engine.js';
+
+// Reused across requests that land on the same warm isolate, so a cached TURN
+// credential and Cloudflare's key-lookup cookie survive between calls.
+let icePromise = null;
 /*  Reviews: the MongoDB client and the live viewers both live in one Durable
  *  Object. See review-hub.js and review-core.js. */
 import reviewHub from './review-hub.js';
@@ -3148,17 +3153,36 @@ export default {
       return handleReviews(request, env, url);
     }
 
-    // Voice and video signalling is a Node-only endpoint: PeerJS keeps every
-    // connected identity in process memory, which a Durable Object per room
-    // cannot provide. Answer plainly so the browser reports voice chat as
-    // unavailable at once instead of retrying a socket that will never open.
-    // The page probes /api/party-ice first and disables the control on 501.
-    // Rooms, chat and playback sync are unaffected.
-    if (url.pathname.startsWith('/api/party-peer/') || url.pathname === '/api/party-ice') {
-      return new Response(JSON.stringify({ enabled: false,
-        error: 'Voice chat needs the Node backend. Playback sync and chat are unaffected.' }),
-        { status:501, headers: { 'content-type':'application/json; charset=utf-8',
-          'cache-control':'no-store' } });
+    // Voice and video signalling travels on the room socket itself, so there is
+    // no separate endpoint to serve here any more. This only stays to answer
+    // browsers still holding the old bundle from cache.
+    if (url.pathname.startsWith('/api/party-peer/')) {
+      return new Response('Gone', { status:410 });
+    }
+
+    /*  ICE servers for watch party calls.
+     *
+     *  Mirrors the Express route in server.js so voice chat behaves the same on
+     *  both runtimes. The TURN key is read from the Worker environment and is
+     *  never sent to a browser - only the short-lived credential minted with it
+     *  is. Set it with: wrangler secret put TURN_KEY_SECRET
+     *
+     *  The provider is held at module scope so a warm isolate reuses the cached
+     *  credential and Cloudflare's key-lookup cookie instead of minting one per
+     *  request. A cold isolate simply mints again.
+     */
+    if (url.pathname === '/api/party-ice') {
+      if (!icePromise) icePromise = partyIce.createIceProvider({ env, log: console });
+      try {
+        const config = await icePromise.resolve();
+        return new Response(JSON.stringify(config), {
+          headers: { 'content-type':'application/json; charset=utf-8', 'cache-control':'no-store' }
+        });
+      } catch (err) {
+        return new Response(JSON.stringify({ enabled:false, error:'Voice chat is unavailable right now.' }),
+          { status:503, headers: { 'content-type':'application/json; charset=utf-8',
+            'cache-control':'no-store' } });
+      }
     }
 
     if (url.pathname === '/api/watch-party' || url.pathname === '/api/party-io/') {

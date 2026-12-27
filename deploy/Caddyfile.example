@@ -19,15 +19,15 @@ example.com, www.example.com {
 
 	# ── Watch party sockets ──
 	#
-	# /api/party-peer/* is the self-hosted PeerJS signalling server used by
-	# voice chat. It is separate from the room socket because one WebRTC
-	# session description is several kilobytes and the room socket rejects
-	# any frame over 1024 bytes.
+	# Voice and video signalling travels on the room socket itself, so there
+	# is no separate endpoint to forward. That socket does carry WebRTC
+	# session descriptions, which is why flush_interval and read_timeout
+	# matter more here than they would for chat alone.
 	#
 	# Caddy passes Upgrade, Connection, Host, Origin and
 	# Sec-WebSocket-Protocol through unchanged, which is exactly what
 	# party-room.js checks before it admits a socket.
-	@partysockets path /api/party-io/* /api/watch-party /api/party-peer/* /api/reviews/live
+	@partysockets path /api/party-io/* /api/watch-party /api/reviews/live
 	reverse_proxy @partysockets 127.0.0.1:3001 {
 		# Never hold signalling frames in a buffer.
 		flush_interval -1

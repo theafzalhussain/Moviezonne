@@ -107,11 +107,14 @@
   const icon = k => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[k]+'"/></svg>';
   const arrow = (name,dir,label) => '<button type="button" class="md-arrow" data-'+name+'="'+dir+'" aria-label="'+label+'">'+icon(dir<0?'left':'right')+'</button>';
   root.innerHTML = '<div class="md-header">'+
+    '<div class="md-id">'+
+    '<p class="md-brow">MovieZone \u00b7 Curated</p>'+
     '<h2><svg viewBox="0 0 36 36" aria-hidden="true"><path d="M14 3Q15 16 27 18Q15 20 14 33Q12 20 1 18Q12 16 14 3ZM28 0Q29 7 35 8Q29 9 28 16Q27 9 21 8Q27 7 28 0ZM29 22Q30 27 34 28Q30 29 29 34Q28 29 24 28Q28 27 29 22Z"/></svg>Discover</h2>'+
-    '<div class="md-note" role="status"></div>'+
+    '<div class="md-note" role="status"></div></div>'+
     '<div class="md-tabs" role="group" aria-label="Explore titles">'+
+    '<i class="md-ink" aria-hidden="true"></i>'+
     ['For you','By mood','Release calendar'].map((label,i) => '<button type="button" data-view="'+i+'" aria-pressed="'+(i===0)+'">'+
-      icon(['spark','mood','calendar'][i])+label+'</button>').join('')+'</div>'+
+      icon(['spark','mood','calendar'][i])+'<span>'+label+'</span></button>').join('')+'</div>'+
     '<div class="md-tools"><button type="button" class="md-today" data-today hidden>'+icon('calendar')+'Today</button>'+
     '<button type="button" class="md-dice" data-draw>'+icon('dice')+'<span>Surprise me</span></button>'+
     '<div class="md-nav" hidden>'+arrow('step',-1,'Previous picks')+arrow('step',1,'Next picks')+'</div></div></div>'+
@@ -120,7 +123,24 @@
     '<div class="md-due" role="status" hidden></div><div class="md-stage"></div>';
   const $ = sel => root.querySelector(sel);
   const stage = $('.md-stage'), note = $('.md-note'), dice = $('.md-dice');
-  const nav = $('.md-nav');
+  const nav = $('.md-nav'), tabs = $('.md-tabs');
+
+  // Slides the highlight under the selected tab. Measured rather than guessed,
+  // because the three labels have different widths and the row reflows between
+  // one line and two on small screens.
+  function inkTo() {
+    const active = tabs.querySelector('[data-view][aria-pressed="true"]');
+    if (!active || !active.offsetWidth) return;
+    tabs.style.setProperty('--ink-x', active.offsetLeft + 'px');
+    tabs.style.setProperty('--ink-y', active.offsetTop + 'px');
+    tabs.style.setProperty('--ink-w', active.offsetWidth + 'px');
+    tabs.style.setProperty('--ink-h', active.offsetHeight + 'px');
+    // Animate only after the first placement, or it slides in from nowhere.
+    tabs.dataset.ink = 'set';
+  }
+  // Fires once the row has a size and again whenever it reflows, which covers
+  // the first paint, rotation and a resized window without a resize listener.
+  if (window.ResizeObserver) new ResizeObserver(inkTo).observe(tabs);
   dice.disabled = true;
   root.hidden = false;
   let view = 0, mood = 0, focusDay = '', month = shift(dayDate(upcomingToday()),0);
@@ -424,6 +444,7 @@
     picked=null;
     root.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.view===view));
     root.querySelectorAll('[data-mood]').forEach(b=>b.setAttribute('aria-pressed',+b.dataset.mood===mood));
+    inkTo();
     $('.md-moods').hidden = view!==1;
     dice.hidden = view===2;
     $('.md-today').hidden = view!==2;

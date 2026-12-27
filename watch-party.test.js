@@ -364,7 +364,6 @@ test('guest playback gently corrects drift and skips straight to the host after 
 
 test('voice seats are capped at five, server-side, and release when people go',{timeout:15000},async t=>{
   const connect = await setup(t), room = roomId();
-  const peerId = () => 'mz'+randomBytes(12).toString('hex');
   const wait = ms => new Promise(r=>setTimeout(r,ms));
 
   const host = await connect(room);
@@ -377,35 +376,27 @@ test('voice seats are capped at five, server-side, and release when people go',{
   }
 
   // Five seats fill in order and every participant sees the same roster.
-  const seated = [host,...guests.slice(0,4)], ids = [];
+  const seated = [host,...guests.slice(0,4)];
   for (const [i,ws] of seated.entries()) {
-    const id = peerId();
-    ids.push(id);
     const mine = ws.expect('call'), theirs = guests[4].expect('call');
-    ws.write({op:'call',value:true,peer:id});
+    ws.write({op:'call',value:true});
     const msg = await mine;
     assert.equal(msg.seats,5);
     assert.equal(msg.members.length,i+1);
-    assert.deepEqual((await theirs).members.map(m=>m.peer),msg.members.map(m=>m.peer));
-    assert.ok(msg.members.every(m=>/^mz[a-f0-9]{24}$/.test(m.peer)));
+    assert.deepEqual((await theirs).members.map(m=>m.id),msg.members.map(m=>m.id));
+    // The roster carries the room's own member ids. Nothing else is published,
+    // so a room can never be used to smuggle text through it.
+    assert.ok(msg.members.every(m=>Number.isInteger(m.id) && typeof m.name==='string'
+      && typeof m.cam==='boolean' && Object.keys(m).length===3),JSON.stringify(msg.members));
   }
 
   // The sixth person is refused by the room, not by their own browser.
-  const spare = peerId();
   const refusal = guests[4].expect('notice');
-  guests[4].write({op:'call',value:true,peer:spare});
+  guests[4].write({op:'call',value:true});
   assert.match((await refusal).text,/full \(5 of 5\)/);
-
-  // A claimed identity cannot be taken over by somebody else in the room.
-  await wait(420);
-  const stolen = guests[4].expect('notice');
-  guests[4].write({op:'call',value:true,peer:ids[0]});
-  assert.match((await stolen).text,/identity is already in use/);
 
   // Garbage is dropped without closing the socket: an unknown shape used to
   // fall through to the host-only branch and disconnect the guest.
-  await wait(420);
-  guests[4].write({op:'call',value:true,peer:'not-a-peer-id'});
   await wait(420);
   guests[4].write({op:'call',value:'yes'});
   const echo = guests[4].expect('chat');
@@ -418,20 +409,88 @@ test('voice seats are capped at five, server-side, and release when people go',{
   assert.equal((await freed).members.length,4);
   await wait(420);
   const rejoined = host.expect('call');
-  guests[4].write({op:'call',value:true,peer:spare});
+  guests[4].write({op:'call',value:true});
   const after = await rejoined;
   assert.equal(after.members.length,5);
-  assert.ok(after.members.some(m=>m.peer===spare));
+  const mine5 = after.members.find(m=>m.name==='Guest 4');
+  assert.ok(mine5,JSON.stringify(after.members));
 
   // The camera flag rides along so tiles never guess from the frame data.
-  assert.equal(after.members.find(m=>m.peer===spare).cam,false);
+  assert.equal(mine5.cam,false);
   await wait(420);
   const lit = host.expect('call');
-  guests[4].write({op:'call',value:true,peer:spare,cam:true});
-  assert.equal((await lit).members.find(m=>m.peer===spare).cam,true);
+  guests[4].write({op:'call',value:true,cam:true});
+  assert.equal((await lit).members.find(m=>m.name==='Guest 4').cam,true);
 
   // Dropping the connection clears the tile without an ICE timeout.
   const departed = host.expect('call');
   guests[4].terminate();
   assert.equal((await departed).members.length,4);
+});
+
+test('signalling is relayed only between two seated participants',{timeout:15000},async t=>{
+  const connect = await setup(t), room = roomId();
+  const wait = ms => new Promise(r=>setTimeout(r,ms));
+
+  const host = await connect(room);
+  const hostSeat = (await host.start({op:'create',key:hostKey,media})).id;
+  const guest = await connect(room);
+  const guestSeat = (await guest.start({op:'join',name:'Guest'})).id;
+  const bystander = await connect(room);
+  await bystander.start({op:'join',name:'Bystander'});
+
+  // A signal before either side holds a seat goes nowhere.
+  host.write({op:'signal',to:guestSeat,data:{kind:'offer',sdp:'v=0'}});
+
+  let seen = host.expect('call');
+  host.write({op:'call',value:true});
+  await seen;
+  seen = host.expect('call');
+  guest.write({op:'call',value:true});
+  assert.equal((await seen).members.length,2);
+
+  // A full session description is far larger than the 1024 bytes the room
+  // allows for chat and playback, and has to survive the trip intact.
+  const sdp = 'v=0\r\n' + 'a=filler:' + 'x'.repeat(6000) + '\r\n';
+  assert.ok(sdp.length > 1024);
+  let inbox = guest.expect('signal');
+  host.write({op:'signal',to:guestSeat,data:{kind:'offer',sdp}});
+  const offer = await inbox;
+  assert.equal(offer.from,hostSeat);
+  assert.equal(offer.data.sdp,sdp);
+  assert.equal(offer.data.kind,'offer');
+
+  // And back the other way, with a batch of candidates.
+  inbox = host.expect('signal');
+  guest.write({op:'signal',to:hostSeat,data:{kind:'ice',list:[{candidate:'a'},{candidate:'b'}]}});
+  const ice = await inbox;
+  assert.equal(ice.from,guestSeat);
+  assert.deepEqual(ice.data.list.map(c=>c.candidate),['a','b']);
+
+  // Somebody in the room but not in the call cannot be signalled, and cannot
+  // signal in: the relay is not a general-purpose message channel.
+  bystander.write({op:'signal',to:hostSeat,data:{kind:'offer',sdp:'v=0'}});
+  host.write({op:'signal',to:9999,data:{kind:'offer',sdp:'v=0'}});
+  await wait(250);
+  const alive = host.expect('chat');
+  host.write({op:'chat',text:'relay intact'});
+  assert.equal((await alive).text,'relay intact');
+
+  // Oversized frames still fail closed, even on the signalling op.
+  const over = await connect(room);
+  await over.start({op:'join',name:'Over'});
+  const closed = new Promise(r=>over.once('close',(code)=>r(code)));
+  over.write({op:'signal',to:hostSeat,data:{kind:'offer',sdp:'x'.repeat(20000)}});
+  assert.ok(await closed);
+});
+
+test('chat and playback stay capped at 1024 bytes even though signalling is larger',
+  {timeout:10000},async t=>{
+  const connect = await setup(t), room = roomId();
+  const host = await connect(room);
+  await host.start({op:'create',key:hostKey,media});
+  const closed = new Promise(r=>host.once('close',(code)=>r(code)));
+  // Well under the signalling ceiling, well over the chat one.
+  host.write({op:'chat',text:'x'.repeat(4000)});
+  assert.ok(await closed);
 });

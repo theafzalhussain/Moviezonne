@@ -6,7 +6,7 @@ module.exports = {
       instances: 1,             // Render-style single process keeps memory bounded
       exec_mode: 'fork',        // One worker only; cluster mode is unnecessary here
       //  DO NOT raise instances or switch to cluster mode. Watch party rooms,
-      //  their rosters and the PeerJS voice registry are in-process state. PM2's
+      //  their rosters and their call signalling are in-process state. PM2's
       //  round-robin would put two guests of the same room in two different
       //  workers, where they cannot see each other and voice never connects.
       //  server.js logs a warning if it detects cluster mode. Scaling out needs

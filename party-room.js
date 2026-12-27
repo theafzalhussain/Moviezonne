@@ -14,9 +14,11 @@ const sources = new Set(['omni','flicky','ultra','multi','phantom','hindi']);
 // cost grows with the square of the group. Five is the ceiling a mid-range
 // phone can still encode while it also decodes the movie.
 const CALL_SEATS = 5;
-// Self-assigned PeerJS identity. Narrow shape so a room can never be used to
-// smuggle arbitrary text to the other participants through the roster.
-const callId = value => typeof value === 'string' && /^mz[a-f0-9]{24}$/.test(value) ? value : '';
+// A WebRTC session description is a few kilobytes; everything else in this
+// protocol is tiny. Two budgets rather than one, so carrying signalling here
+// does not also raise the ceiling for chat or playback control.
+const FRAME_MAX = 10240;
+const SMALL_MAX = 1024;
 const integer = (n, max) => Number.isSafeInteger(n) && n > 0 && n <= max;
 function mediaFor(m) {
   if (!m || !integer(m.id, 2147483647)) return null;
@@ -74,7 +76,7 @@ class PartyRoom {
   send(peer, data) {
     const ws = peer.socket;
     if (ws.readyState !== 1) return;
-    if (ws.bufferedAmount > 65536) return ws.close(4008, 'Slow connection');
+    if (ws.bufferedAmount > 262144) return ws.close(4008, 'Slow connection');
     try { ws.send(JSON.stringify({ ...data, now: Date.now() })); }
     catch { this.remove(peer); }
   }
@@ -100,12 +102,12 @@ class PartyRoom {
   }
 
   // The roster is the only authority a browser trusts before it answers an
-  // incoming PeerJS call, so a stranger who guesses an identity is ignored.
+  // offer, so a signal from somebody the room has not seated is ignored.
   calls() {
     const members = [];
     for (const peer of this.peers.values()) {
       if (peer.joined && peer.call) {
-        members.push({id:peer.id, name:peer.name, peer:peer.call.peer, cam:peer.call.cam});
+        members.push({id:peer.id, name:peer.name, cam:peer.call.cam});
       }
     }
     this.broadcast({op:'call', seats:CALL_SEATS, members});
@@ -131,11 +133,19 @@ class PartyRoom {
       peer.socket.close(code, reason);
       this.remove(peer);
     };
-    if (now - peer.start >= 1000) { peer.start = now; peer.count = 0; }
-    if (++peer.count > 24 || typeof text !== 'string' || text.length > 1024) return reject('Invalid message');
+    if (now - peer.start >= 1000) { peer.start = now; peer.count = 0; peer.signals = 0; }
+    if (typeof text !== 'string' || text.length > FRAME_MAX) return reject('Invalid message');
     let msg;
     try { msg = JSON.parse(text); } catch { return reject('Invalid message'); }
     if (!msg || typeof msg.op !== 'string') return reject('Invalid message');
+    // Establishing a five-way mesh needs an offer, an answer and a burst of
+    // candidates for each pair. The browser batches candidates, which keeps a
+    // normal join an order of magnitude below this ceiling.
+    if (msg.op === 'signal') {
+      if (++peer.signals > 90) return reject('Too many signals');
+    } else if (++peer.count > 24 || text.length > SMALL_MAX) {
+      return reject('Invalid message');
+    }
     peer.seen = now;
 
     if (!peer.joined) {
@@ -220,11 +230,12 @@ class PartyRoom {
       this.broadcast({op:msg.op,id:peer.id,name:peer.name,host:peer===this.host,text});
       return;
     }
-    // Voice and video. The room brokers PeerJS identities only. Offers, answers
-    // and ICE candidates go to the self-hosted signalling server instead: a
-    // single SDP blob is several kilobytes and would trip the 1024-byte frame
-    // limit above, closing the socket. Seats are counted here, not in the
-    // browser, so two people racing for the last one cannot both win.
+    // Voice and video. The room is the signalling channel: this Durable Object
+    // (or Node process) already holds every socket for the room, which is
+    // exactly the peer registry WebRTC needs, so no second server is involved
+    // and the feature behaves the same on both runtimes. Seats are counted
+    // here, not in the browser, so two people racing for the last one cannot
+    // both win.
     if (msg.op === 'call') {
       if (typeof msg.value !== 'boolean') return;
       if (!msg.value) {
@@ -236,27 +247,29 @@ class PartyRoom {
       }
       if (now - (peer.dialled || 0) < 400) return;
       peer.dialled = now;
-      const id = callId(msg.peer);
-      if (!id) return;
-      // One identity per room, so nobody can shadow another participant's tile.
-      // Answered rather than dropped: a browser waits for the roster to confirm
-      // its own seat and would otherwise sit there with nothing to show.
-      for (const other of this.peers.values()) {
-        if (other !== peer && other.call && other.call.peer === id) {
-          return this.send(peer, {op:'notice', text:'That voice chat identity is already in use.'});
-        }
-      }
       const cam = msg.cam === true;
       if (peer.call) {
-        if (peer.call.peer === id && peer.call.cam === cam) return;
-        peer.call = { peer: id, cam };
+        if (peer.call.cam === cam) return;
+        peer.call = { cam };
         return this.calls();
       }
       if (this.seated() >= CALL_SEATS) {
         return this.send(peer, {op:'notice', text:'Voice chat is full ('+CALL_SEATS+' of '+CALL_SEATS+').'});
       }
-      peer.call = { peer: id, cam };
+      peer.call = { cam };
       return this.calls();
+    }
+    // Offers, answers and ICE candidates, relayed to one named participant.
+    // Both ends must already hold a seat, so this cannot be used as a
+    // general-purpose message channel between people who are not in the call.
+    if (msg.op === 'signal') {
+      if (!peer.call || msg.data == null) return;
+      for (const other of this.peers.values()) {
+        if (other !== peer && other.joined && other.call && other.id === msg.to) {
+          return this.send(other, { op:'signal', from: peer.id, data: msg.data });
+        }
+      }
+      return;
     }
     if (peer !== this.host) return reject('Only the host controls playback');
     if (msg.op==='remove') {
@@ -345,4 +358,4 @@ class PartyRoom {
     this.dispose();
   }
 }
-module.exports = { PartyRoom, allowParty, CALL_SEATS };
+module.exports = { PartyRoom, allowParty, CALL_SEATS, FRAME_MAX, SMALL_MAX };

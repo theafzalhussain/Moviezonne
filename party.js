@@ -904,6 +904,7 @@
     if (msg.op==='notice') return notice(msg.text);
     if (msg.op==='typing') return typing(msg);
     if (msg.op==='call') return call?.roster(msg);
+    if (msg.op==='signal') return call?.signal(msg);
     if (msg.op==='chat') clearTypist(msg.id);
     if (msg.op==='chat' || msg.op==='reaction') return addMessage(msg);
     if (msg.op === 'offline') {
