@@ -103,14 +103,18 @@ class PartyRoom {
 
   // The roster is the only authority a browser trusts before it answers an
   // offer, so a signal from somebody the room has not seated is ignored.
-  calls() {
+  callMembers() {
     const members = [];
     for (const peer of this.peers.values()) {
       if (peer.joined && peer.call) {
         members.push({id:peer.id, name:peer.name, cam:peer.call.cam});
       }
     }
-    this.broadcast({op:'call', seats:CALL_SEATS, members});
+    return members;
+  }
+
+  calls() {
+    this.broadcast({op:'call', seats:CALL_SEATS, members:this.callMembers()});
   }
 
   configure(settings) {
@@ -193,6 +197,15 @@ class PartyRoom {
       this.send(peer, { op: 'welcome', id:peer.id, host: peer === this.host, media: this.media,
         state: this.state, rev: this.rev });
       this.presence();
+      // A call already in progress is part of the room's current state. Without
+      // this the arrival learns nothing until somebody's seat next changes, so
+      // they could sit beside a live call for an entire film with no sign of
+      // it. `ongoing` marks it as the state on arrival rather than a call being
+      // placed, which is what stops the browser ringing for a call that started
+      // before this person opened the room.
+      if (this.seated()) {
+        this.send(peer, {op:'call', seats:CALL_SEATS, members:this.callMembers(), ongoing:true});
+      }
       return;
     }
 

@@ -67,6 +67,36 @@ check('no production file is excluded', broken.length === 0,
 // 4. seo-ssr.js is required by server.js at runtime — must never be ignored.
 check('seo-ssr.js ships (server.js requires it)', !isIgnored('seo-ssr.js'));
 
+/*  5. .vercelignore is only half the story. It is an EXCLUSION list, while
+ *  vercel.json's `builds` is an INCLUSION list, and a file passes both checks
+ *  above while still never being published: it is uploaded and then no build
+ *  rule claims it. party-call.js sat in exactly that gap — party.html requested
+ *  it, every pattern here said it should ship, and Vercel built nothing for it,
+ *  so watch party voice and video 404'd there while the same file served fine
+ *  from Cloudflare. Nothing pointed at the real cause, because both lists that
+ *  anyone would think to read were correct.
+ */
+const globToRegExp = (glob) => new RegExp('^' + glob
+  .replace(/[.+^$()|[\]\\]/g, '\\$&')
+  .replace(/\{([^}]*)\}/g, (_, list) => '(?:' + list.split(',').join('|') + ')')
+  .replace(/\*/g, '[^/]*') + '$');
+
+const staticRules = (JSON.parse(fs.readFileSync('vercel.json', 'utf8')).builds || [])
+  .filter((b) => b.use === '@vercel/static')
+  .map((b) => globToRegExp(b.src));
+const isBuilt = (name) => staticRules.some((re) => re.test(name));
+
+// Everything the shipped pages ask the browser to fetch by path.
+const wanted = new Set();
+for (const page of files.filter((f) => f.endsWith('.html') && !isIgnored(f))) {
+  const html = fs.readFileSync(page, 'utf8');
+  for (const m of html.matchAll(/<script[^>]+src="\/([^"?#]+)/g)) wanted.add(m[1]);
+  for (const m of html.matchAll(/<link[^>]+href="\/([^"?#]+\.(?:css|woff2))/g)) wanted.add(m[1]);
+}
+const unbuilt = [...wanted].filter((f) => fs.existsSync(f) && !isBuilt(f));
+check(wanted.size + ' assets the pages request are built as static files',
+  unbuilt.length === 0, 'vercel.json builds no rule for: ' + unbuilt.join(', '));
+
 console.log('-'.repeat(58));
 console.log('  ' + (fail ? fail + ' problem(s)' : 'ignore list is correct') + '\n');
 process.exit(fail ? 1 : 0);

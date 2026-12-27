@@ -342,7 +342,7 @@ aside{position:relative;align-self:stretch;display:flex;flex-direction:column;mi
  #room>.headline,#room>.sharebox{margin-inline:4%}
  #room>.headline{padding-top:16px}
  #room:before{inset:-20px 0 auto}
- .layout{display:grid;grid-template-columns:100%;grid-template-areas:"stage" "bar" "side" "src";gap:0;margin-top:14px}
+ .layout{display:grid;grid-template-columns:100%;grid-template-areas:"stage" "call" "bar" "side" "src";gap:0;margin-top:14px}
  .viewing{display:contents}
  /* The player stays pinned while the chat scrolls below it. */
  .stage{grid-area:stage;position:sticky;top:0;z-index:15;border-radius:0;border-inline:0;box-shadow:0 10px 30px #000c}
@@ -353,7 +353,7 @@ aside{position:relative;align-self:stretch;display:flex;flex-direction:column;mi
  #members{max-height:360px}
  .sources{grid-area:src;margin:14px 4% 0}
  #theater{display:none}
- body.theater .layout{grid-template-areas:"stage" "bar" "side" "src"}
+ body.theater .layout{grid-template-areas:"stage" "call" "bar" "side" "src"}
  .top{position:relative}
 }
 @media(max-width:640px){
@@ -428,48 +428,162 @@ aside{position:relative;align-self:stretch;display:flex;flex-direction:column;mi
 #callSeats.live:before{content:"";width:6px;height:6px;border-radius:50%;background:#7ae0ab;
   box-shadow:0 0 0 3px #7ae0ab33}
 
-/* ───────── Call tiles, above the message log ───────── */
-#callStrip{margin:0 0 10px;padding:9px;border:1px solid var(--line);border-radius:14px;
-  background:#07070d8c;animation:rise .18s ease-out}
-#callStrip:has(.calltile){border-color:var(--edge)}
-#callTiles{display:flex;gap:7px;overflow-x:auto;overscroll-behavior-x:contain;
-  scrollbar-width:none;-webkit-overflow-scrolling:touch}
-#callTiles::-webkit-scrollbar{display:none}
+/* ───────── Call stage, under the film ─────────
+   Tiles used to be a 66px strip inside the chat panel, which is the one place
+   on the page with no horizontal room: five faces came out smaller than the
+   emoji next to them. The grid now sits in the viewing column, where it can
+   take the full width on a phone and still sit beside the chat on a desktop.
+
+   Columns come from a container query, not a viewport one. The viewing column
+   is ~1080px next to the sidebar at 1480px but ~600px at 1000px, so the same
+   viewport width means two very different tile sizes and a @media rule would
+   get it wrong at exactly the sizes that matter. */
+#callStage{container-type:inline-size;margin-top:14px;border:1px solid var(--edge);border-radius:var(--r);
+  background:linear-gradient(170deg,var(--tint),transparent 40%),#0f0f18;
+  box-shadow:0 20px 56px #0008;animation:rise .22s ease-out}
+.callhead{display:flex;align-items:center;gap:10px;padding:11px 14px;border-bottom:1px solid var(--line)}
+.calltitle{display:inline-flex;align-items:center;gap:7px;min-width:0;color:var(--light);font-size:14.5px}
+.calltitle svg{color:var(--accent)}
+.calltitle b{font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#callCount{flex:1;color:var(--dim);font-size:12.5px;font-weight:600;white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+.iconbtn.ghost{width:32px;height:32px;min-height:32px;border-color:transparent;background:transparent}
+#callStage[data-open=closed] #callCollapse svg{display:none}
+#callStage[data-open=closed] #callCollapse svg.off{display:block}
+/* Collapsed keeps every video element rendered and merely gives it no room:
+   display:none on a tile can stop the browser playing that person's audio. */
+#callStage[data-open=closed] #callTiles{height:0;padding-block:0;overflow:hidden;opacity:0;pointer-events:none}
+
+/* ───────── Tiles ───────── */
+#callTiles{display:grid;gap:9px;padding:12px;justify-items:center;align-content:start;--cols:1;
+  grid-template-columns:repeat(var(--cols),minmax(0,1fr));transition:height .2s,opacity .2s}
 #callTiles:empty{display:none}
-.calltile{position:relative;flex:0 0 auto;width:66px;aspect-ratio:1;overflow:hidden;
-  border:1px solid var(--line2);border-radius:12px;background:#07070d;isolation:isolate}
+#callTiles[data-count="2"]{--cols:2}
+#callTiles[data-count="3"]{--cols:3}
+#callTiles[data-count="4"]{--cols:4}
+#callTiles[data-count="5"]{--cols:5}
+@container (max-width:760px){
+  #callTiles[data-count="4"]{--cols:2}
+  #callTiles[data-count="5"]{--cols:3}
+}
+@container (max-width:540px){
+  #callTiles[data-count="3"],#callTiles[data-count="4"],#callTiles[data-count="5"]{--cols:2}
+  #callTiles{gap:7px;padding:9px}
+}
+@container (max-width:330px){#callTiles[data-count]{--cols:1}}
+
+.calltile{position:relative;width:100%;max-width:380px;aspect-ratio:16/9;overflow:hidden;
+  border:1px solid var(--line2);border-radius:14px;background:#07070d;isolation:isolate;
+  transition:box-shadow .18s,border-color .18s}
 .calltile video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
   background:#07070d;transform:scaleX(-1)}
 /* The element stays rendered while the camera is off: hiding it outright can
    stop the browser playing that participant's audio. */
 .calltile[data-cam=off] video{opacity:0}
 .callface{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
-  font-size:20px;font-weight:600;color:var(--light);background:var(--tint)}
+  font-size:clamp(20px,9cqw,30px);font-weight:600;color:var(--light);
+  background:radial-gradient(circle at 50% 40%,var(--tint),transparent 70%),#12121c}
 .calltile[data-cam=off] .callface{display:flex}
-.calllabel{position:absolute;z-index:2;inset:auto 0 0;padding:7px 5px 3px;color:#fff;
-  font-size:10.5px;font-weight:500;text-align:center;white-space:nowrap;overflow:hidden;
-  text-overflow:ellipsis;background:linear-gradient(transparent,#000000d9)}
-.callflag{position:absolute;z-index:2;top:3px;right:3px;display:grid;place-items:center;
-  width:17px;height:17px;border-radius:50%;background:#07070dd9;font-size:9px;line-height:1}
+.calllabel{position:absolute;z-index:2;inset:auto 0 0;padding:16px 8px 6px;color:#fff;
+  font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;background:linear-gradient(transparent,#000000cc)}
+.callflag{position:absolute;z-index:2;top:6px;right:6px;display:grid;place-items:center;
+  width:21px;height:21px;border-radius:50%;background:#07070de6;font-size:11px;line-height:1}
+/* Whoever is talking. Five small tiles and no spatial audio leave no other cue. */
+.calltile[data-talking]{border-color:#7ae0ab}
+.calltile[data-talking]:after{content:"";position:absolute;z-index:3;inset:0;border-radius:inherit;
+  box-shadow:inset 0 0 0 2px #7ae0ab,0 0 18px #7ae0ab4d;pointer-events:none}
 .calltile[data-state=failed]{border-color:#ff8f8266}
 .calltile[data-state=failed] .callface{background:#ff6a5a1a;color:var(--bad)}
-.calltile[data-state=waiting]{opacity:.55}
-#callNote{margin:0;color:var(--dim);font-size:12px;line-height:1.45}
-#callTiles:not(:empty)+#callNote{margin-top:8px}
+.calltile[data-state=waiting]{opacity:.6}
+#callNote{margin:0;padding:0 14px 12px;color:var(--dim);font-size:12.5px;line-height:1.45}
 #callNote[data-kind=warn]{color:var(--warn)}
 
+/* ───────── Dock ───────── */
+.dockbtn{width:48px;height:48px;min-height:48px;padding:0;border:1px solid var(--line2);border-radius:50%;
+  background:#ffffff0a;color:var(--text)}
+.dockbtn svg{fill:none;stroke:currentColor;stroke-width:1.7}
+.dockbtn svg.off{display:none}
+.dockbtn.off svg{display:none}
+.dockbtn.off svg.off{display:block}
+.dockbtn.off:not(:disabled){color:var(--warn);border-color:#f3c66b4d;background:#f3c66b14}
+.dockbtn.end,.dockbtn.end:hover{color:#fff0ed;border-color:transparent;background:linear-gradient(135deg,#ff7a68,#e2503c)}
+.dockbtn.end svg{transform:rotate(135deg)}
+#callDock{display:flex;align-items:center;justify-content:center;gap:12px;padding:0 12px 14px}
+
+/* ───────── Ongoing call somebody else started ───────── */
+#callInvite{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:13px 14px}
+.callinvface{position:relative;width:40px;height:40px;font-size:16px}
+.callinvtext{flex:1;display:grid;gap:2px;min-width:140px}
+.callinvtext strong{font-size:15px;letter-spacing:-.01em;overflow-wrap:anywhere}
+.callinvtext span{color:var(--dim);font-size:12.5px}
+.callinvacts{display:flex;gap:8px;flex-wrap:wrap}
+.callinvacts button{min-height:40px;padding:8px 14px;font-size:13.5px}
+
+/* ───────── Incoming call ─────────
+   Anchored, not modal. A ringing card that covered the film would punish the
+   people who are happy just watching, so it sits out of the way and leaves
+   every playback control reachable while it rings. */
+#callRing{position:fixed;z-index:60;top:calc(74px + env(safe-area-inset-top));
+  right:max(16px,env(safe-area-inset-right));width:min(336px,calc(100vw - 32px))}
+.ringcard{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-areas:"face text" "acts acts";
+  gap:14px 13px;align-items:center;padding:16px;border:1px solid var(--edge);border-radius:22px;
+  background:linear-gradient(165deg,#1d1d2b,#0e0e17);
+  box-shadow:0 28px 70px #000d,inset 0 1px 0 #ffffff12;animation:ringIn .3s cubic-bezier(.2,.9,.3,1.25)}
+@keyframes ringIn{from{opacity:0;transform:translateY(-14px) scale(.95)}}
+.ringface{grid-area:face;position:relative;width:52px;height:52px;font-size:20px}
+.ringface:after{content:"";position:absolute;inset:-5px;border-radius:50%;border:2px solid var(--accent);
+  animation:ringPulse 1.7s ease-out infinite}
+@keyframes ringPulse{from{opacity:.8;transform:scale(.88)}to{opacity:0;transform:scale(1.5)}}
+.ringtext{grid-area:text;display:grid;gap:3px;min-width:0}
+.ringtext strong{font-size:17px;letter-spacing:-.015em;overflow-wrap:anywhere}
+.ringtext span{color:var(--soft);font-size:12.5px}
+.ringacts{grid-area:acts;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.ringbtn{flex-direction:column;gap:5px;min-height:0;padding:10px 4px 8px;border-radius:16px;
+  font-size:11.5px;font-weight:600}
+.ringbtn svg{fill:none;stroke:currentColor;stroke-width:1.7}
+.ringbtn span{white-space:nowrap}
+.ringbtn.decline,.ringbtn.decline:hover{color:#fff0ed;border-color:transparent;
+  background:linear-gradient(135deg,#ff7a68,#e2503c)}
+.ringbtn.decline svg{transform:rotate(135deg)}
+.ringbtn.answer,.ringbtn.answer:hover{color:#0e1a12;border-color:transparent;
+  background:linear-gradient(135deg,#7ae0ab,#4bbd87)}
+.ringbtn.video{color:var(--light);border-color:var(--edge);background:var(--tint)}
+@media(prefers-reduced-motion:no-preference){
+  .ringbtn.answer{animation:answerBeat 1.7s ease-in-out infinite}
+  @keyframes answerBeat{50%{box-shadow:0 0 0 7px #7ae0ab00}0%,100%{box-shadow:0 0 0 0 #7ae0ab66}}
+}
+
 /* ───────── Phones ───────── */
+@media(max-width:960px){
+  /* .viewing is display:contents here, so the stage is a grid child itself. */
+  #callStage{grid-area:call;margin:14px 4% 0}
+  /* The player is sticky to the top of this layout, so a card anchored up
+     there would ring over the film. Under the thumb instead. */
+  #callRing{top:auto;bottom:calc(12px + env(safe-area-inset-bottom))}
+  .ringcard{animation-name:ringUp}
+  @keyframes ringUp{from{opacity:0;transform:translateY(22px) scale(.97)}}
+}
 @media(max-width:640px){
   .room-heading{padding:12px 12px 10px;gap:8px}
   /* Comfortable thumb targets without crowding a narrow header. */
   .iconbtn{width:40px;height:40px;min-height:40px}
+  .iconbtn.ghost{width:34px;height:34px;min-height:34px}
   #callBar{gap:5px}
-  .calltile{width:62px}
-  #callStrip{padding:8px;border-radius:12px}
+  #callStage{margin-inline:3%;border-radius:16px}
+  .callhead{padding:10px 12px}
+  #callDock{gap:14px;padding-bottom:12px}
+  .dockbtn{width:52px;height:52px;min-height:52px}
+  /* Full-width sheet on a phone, so the three actions are all thumb-sized. */
+  #callRing{left:max(10px,env(safe-area-inset-left));right:max(10px,env(safe-area-inset-right));width:auto}
+  .ringbtn{padding:12px 4px 10px}
 }
 @media(max-width:360px){
   .iconbtn{width:36px;height:36px;min-height:36px}
   .iconbtn svg{width:18px;height:18px}
   #roomTitle{font-size:15.5px}
-  .calltile{width:56px}
+  .ringcard{padding:14px;gap:12px 11px}
+  .ringface{width:46px;height:46px;font-size:18px}
+  .callinvacts{width:100%}
+  .callinvacts button{flex:1}
 }

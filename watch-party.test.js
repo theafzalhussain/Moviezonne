@@ -428,6 +428,56 @@ test('voice seats are capped at five, server-side, and release when people go',{
   assert.equal((await departed).members.length,4);
 });
 
+test('a call in progress reaches people who arrive after it started',{timeout:15000},async t=>{
+  const connect = await setup(t), room = roomId();
+
+  const host = await connect(room);
+  await host.start({op:'create',key:hostKey,media});
+  const caller = await connect(room);
+  await caller.start({op:'join',name:'Caller'});
+
+  // Nobody is in a call yet, so an arrival gets no call roster at all: an
+  // empty one would be indistinguishable from a call that just ended.
+  const quiet = await connect(room);
+  const silence = new Promise(resolve => {
+    quiet.on('message',raw => { if (JSON.parse(raw).op==='call') resolve('rang'); });
+    setTimeout(()=>resolve('quiet'),600);
+  });
+  await quiet.start({op:'join',name:'Early'});
+  assert.equal(await silence,'quiet');
+
+  const seated = quiet.expect('call');
+  caller.write({op:'call',value:true,cam:true});
+  const live = await seated;
+  // Everybody in the ROOM hears about it, not only the people in the call:
+  // this broadcast is what the browser turns into an incoming call, and it
+  // carries no `ongoing` flag because the call is being placed right now.
+  assert.equal(live.members.length,1);
+  assert.equal(live.members[0].name,'Caller');
+  assert.equal(live.members[0].cam,true);
+  assert.equal(live.ongoing,undefined);
+
+  // Somebody who opens the room while that call runs is told on arrival, and
+  // the roster is marked as the state they walked into so their browser shows
+  // an invitation instead of ringing for a call nobody just placed.
+  const late = await connect(room);
+  const snapshot = late.expect('call');
+  await late.start({op:'join',name:'Late'});
+  const current = await snapshot;
+  assert.equal(current.ongoing,true);
+  assert.equal(current.seats,5);
+  assert.deepEqual(current.members.map(m=>m.name),['Caller']);
+  // Still only the public member shape, snapshot or broadcast.
+  assert.ok(current.members.every(m=>Number.isInteger(m.id) && typeof m.name==='string'
+    && typeof m.cam==='boolean' && Object.keys(m).length===3),JSON.stringify(current.members));
+
+  // And when the last person leaves the call the room publishes the empty
+  // roster, which is what stops a ring and clears the invitation everywhere.
+  const over = late.expect('call');
+  caller.write({op:'call',value:false});
+  assert.deepEqual((await over).members,[]);
+});
+
 test('signalling is relayed only between two seated participants',{timeout:15000},async t=>{
   const connect = await setup(t), room = roomId();
   const wait = ms => new Promise(r=>setTimeout(r,ms));
