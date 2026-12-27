@@ -1,0 +1,45 @@
+# MovieZone - example Caddyfile for a Node deployment.
+#
+# Copy to /etc/caddy/Caddyfile, replace example.com, then:
+#   caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
+#
+# Caddy handles WebSocket upgrades, Host and Origin forwarding and HTTPS on its
+# own, so this is far shorter than the Nginx equivalent. Two things still need
+# saying explicitly: the long flush interval for signalling, and the read
+# timeout, because the defaults close an idle room socket.
+#
+# HTTPS is mandatory for voice chat: getUserMedia only runs in a secure context.
+# Caddy provisions a certificate automatically, which is why this is the easier
+# host for this feature.
+
+example.com, www.example.com {
+	encode zstd gzip
+
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+	# ── Watch party sockets ──
+	#
+	# /api/party-peer/* is the self-hosted PeerJS signalling server used by
+	# voice chat. It is separate from the room socket because one WebRTC
+	# session description is several kilobytes and the room socket rejects
+	# any frame over 1024 bytes.
+	#
+	# Caddy passes Upgrade, Connection, Host, Origin and
+	# Sec-WebSocket-Protocol through unchanged, which is exactly what
+	# party-room.js checks before it admits a socket.
+	@partysockets path /api/party-io/* /api/watch-party /api/party-peer/* /api/reviews/live
+	reverse_proxy @partysockets 127.0.0.1:3001 {
+		# Never hold signalling frames in a buffer.
+		flush_interval -1
+		transport http {
+			# Longer than any idle gap between frames. Rooms heartbeat
+			# every 12s; a call can idle for longer than the default.
+			read_timeout 3600s
+			write_timeout 3600s
+		}
+	}
+
+	reverse_proxy 127.0.0.1:3001 {
+		header_up X-Forwarded-Proto {scheme}
+	}
+}

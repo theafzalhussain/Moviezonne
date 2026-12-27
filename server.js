@@ -531,6 +531,38 @@ app.get('/api/push/vapid-key', (req, res) => {
   res.json({ publicKey: VAPID_PUBLIC });
 });
 
+/*  Watch party voice chat: ICE servers for the browser.
+ *
+ *  The page asks for this before it opens a call. It doubles as the capability
+ *  probe: anything other than a 200 here means voice chat is not available on
+ *  this deployment, and the room says so instead of letting somebody click
+ *  Join call and wait for a socket that will never open.
+ *
+ *  TURN credentials are minted server-side. The key itself never reaches a
+ *  browser. Set TURN_KEY_ID / TURN_KEY_SECRET (Cloudflare) or TURN_URLS /
+ *  TURN_USERNAME / TURN_CREDENTIAL (coturn and friends) to give participants
+ *  behind carrier-grade NAT a relay. Without either, calls are direct-only.
+ */
+const partyIce = require('./party-ice').createIceProvider();
+const iceLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: Number(process.env.ICE_RATE_LIMIT_MAX) || 120,
+  standardHeaders: true,
+  message: { error: 'Too many requests' }
+});
+app.get('/api/party-ice', iceLimiter, async (req, res) => {
+  try {
+    const config = await partyIce.resolve();
+    // Credentials are per-browser and short-lived, so no shared cache may keep
+    // them: a cached copy would hand one visitor's credential to the next.
+    res.set('Cache-Control', 'no-store');
+    res.json(config);
+  } catch (err) {
+    console.warn('Party ICE config failed:', err.message);
+    res.status(503).json({ enabled: false, error: 'Voice chat is unavailable right now.' });
+  }
+});
+
 // Save or refresh a browser push subscription.
 app.post('/api/push/subscribe', async (req, res) => {
   const subscription = req.body;
@@ -1478,6 +1510,7 @@ if (require.main === module) {
   });
 
   const stopParty = require('./party-node').attachParty(server);
+  require('./party-node').attachPartyPeer(app, server);
   const stopReviews = reviews.attach(server);
   // Re-measure periodically so we hop back to the primary host once the ISP/network recovers.
   const hostProbeTimer = setInterval(() => {

@@ -361,3 +361,77 @@ test('guest playback gently corrects drift and skips straight to the host after 
   assert.equal(video.paused,false);
   player.stop();
 });
+
+test('voice seats are capped at five, server-side, and release when people go',{timeout:15000},async t=>{
+  const connect = await setup(t), room = roomId();
+  const peerId = () => 'mz'+randomBytes(12).toString('hex');
+  const wait = ms => new Promise(r=>setTimeout(r,ms));
+
+  const host = await connect(room);
+  await host.start({op:'create',key:hostKey,media});
+  const guests = [];
+  for (let i=0;i<5;i++) {
+    const guest = await connect(room);
+    await guest.start({op:'join',name:'Guest '+i});
+    guests.push(guest);
+  }
+
+  // Five seats fill in order and every participant sees the same roster.
+  const seated = [host,...guests.slice(0,4)], ids = [];
+  for (const [i,ws] of seated.entries()) {
+    const id = peerId();
+    ids.push(id);
+    const mine = ws.expect('call'), theirs = guests[4].expect('call');
+    ws.write({op:'call',value:true,peer:id});
+    const msg = await mine;
+    assert.equal(msg.seats,5);
+    assert.equal(msg.members.length,i+1);
+    assert.deepEqual((await theirs).members.map(m=>m.peer),msg.members.map(m=>m.peer));
+    assert.ok(msg.members.every(m=>/^mz[a-f0-9]{24}$/.test(m.peer)));
+  }
+
+  // The sixth person is refused by the room, not by their own browser.
+  const spare = peerId();
+  const refusal = guests[4].expect('notice');
+  guests[4].write({op:'call',value:true,peer:spare});
+  assert.match((await refusal).text,/full \(5 of 5\)/);
+
+  // A claimed identity cannot be taken over by somebody else in the room.
+  await wait(420);
+  const stolen = guests[4].expect('notice');
+  guests[4].write({op:'call',value:true,peer:ids[0]});
+  assert.match((await stolen).text,/identity is already in use/);
+
+  // Garbage is dropped without closing the socket: an unknown shape used to
+  // fall through to the host-only branch and disconnect the guest.
+  await wait(420);
+  guests[4].write({op:'call',value:true,peer:'not-a-peer-id'});
+  await wait(420);
+  guests[4].write({op:'call',value:'yes'});
+  const echo = guests[4].expect('chat');
+  guests[4].write({op:'chat',text:'still here'});
+  assert.equal((await echo).text,'still here');
+
+  // Leaving the call frees the seat for the person who was turned away.
+  const freed = guests[4].expect('call');
+  guests[0].write({op:'call',value:false});
+  assert.equal((await freed).members.length,4);
+  await wait(420);
+  const rejoined = host.expect('call');
+  guests[4].write({op:'call',value:true,peer:spare});
+  const after = await rejoined;
+  assert.equal(after.members.length,5);
+  assert.ok(after.members.some(m=>m.peer===spare));
+
+  // The camera flag rides along so tiles never guess from the frame data.
+  assert.equal(after.members.find(m=>m.peer===spare).cam,false);
+  await wait(420);
+  const lit = host.expect('call');
+  guests[4].write({op:'call',value:true,peer:spare,cam:true});
+  assert.equal((await lit).members.find(m=>m.peer===spare).cam,true);
+
+  // Dropping the connection clears the tile without an ICE timeout.
+  const departed = host.expect('call');
+  guests[4].terminate();
+  assert.equal((await departed).members.length,4);
+});

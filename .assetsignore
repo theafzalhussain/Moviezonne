@@ -141,6 +141,13 @@ party-node.js
 party-room.js
 WATCH-PARTY.md
 party-engine.js
+# Mints TURN credentials from TURN_KEY_SECRET. Server-side only: the browser
+# only ever reads the minted result from /api/party-ice, and publishing the
+# module would hand out the credential-generation logic for free. party-call.js
+# and peerjs.min.js are the browser halves and must stay servable.
+party-ice.js
+# Example reverse-proxy configs for operators, never requested by a browser.
+deploy/
 review-core.js
 review-node.js
 review-hub.js

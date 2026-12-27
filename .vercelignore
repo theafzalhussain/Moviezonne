@@ -35,6 +35,11 @@ party-node.js
 party-room.js
 WATCH-PARTY.md
 party-engine.js
+# Server-side only: mints TURN credentials from TURN_KEY_SECRET. The browser
+# reads only the minted result from /api/party-ice.
+party-ice.js
+# Example reverse-proxy configs for operators.
+deploy/
 review-core.js
 review-node.js
 review-hub.js

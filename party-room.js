@@ -9,6 +9,14 @@ function allowParty(origin, host, protocol) {
 
 // Only public player identifiers travel over the socket, never iframe URLs.
 const sources = new Set(['omni','flicky','ultra','multi','phantom','hindi']);
+// Mesh voice/video seats, deliberately far below the 12 room seats: every
+// participant uploads one copy of its own media per other participant, so the
+// cost grows with the square of the group. Five is the ceiling a mid-range
+// phone can still encode while it also decodes the movie.
+const CALL_SEATS = 5;
+// Self-assigned PeerJS identity. Narrow shape so a room can never be used to
+// smuggle arbitrary text to the other participants through the roster.
+const callId = value => typeof value === 'string' && /^mz[a-f0-9]{24}$/.test(value) ? value : '';
 const integer = (n, max) => Number.isSafeInteger(n) && n > 0 && n <= max;
 function mediaFor(m) {
   if (!m || !integer(m.id, 2147483647)) return null;
@@ -83,6 +91,24 @@ class PartyRoom {
       if (peer.joined) members.push({id:peer.id,name:peer.name,host:peer===this.host,ready:peer.ready});
     }
     this.broadcast({op:'people',count:members.length,members,settings:this.settings,online:!!this.host});
+  }
+
+  seated() {
+    let count = 0;
+    for (const peer of this.peers.values()) if (peer.joined && peer.call) count++;
+    return count;
+  }
+
+  // The roster is the only authority a browser trusts before it answers an
+  // incoming PeerJS call, so a stranger who guesses an identity is ignored.
+  calls() {
+    const members = [];
+    for (const peer of this.peers.values()) {
+      if (peer.joined && peer.call) {
+        members.push({id:peer.id, name:peer.name, peer:peer.call.peer, cam:peer.call.cam});
+      }
+    }
+    this.broadcast({op:'call', seats:CALL_SEATS, members});
   }
 
   configure(settings) {
@@ -194,6 +220,44 @@ class PartyRoom {
       this.broadcast({op:msg.op,id:peer.id,name:peer.name,host:peer===this.host,text});
       return;
     }
+    // Voice and video. The room brokers PeerJS identities only. Offers, answers
+    // and ICE candidates go to the self-hosted signalling server instead: a
+    // single SDP blob is several kilobytes and would trip the 1024-byte frame
+    // limit above, closing the socket. Seats are counted here, not in the
+    // browser, so two people racing for the last one cannot both win.
+    if (msg.op === 'call') {
+      if (typeof msg.value !== 'boolean') return;
+      if (!msg.value) {
+        // Leaving is never throttled. It only ever frees a seat, and dropping
+        // one would strand a tile that nobody in the room can clear.
+        if (!peer.call) return;
+        peer.call = null;
+        return this.calls();
+      }
+      if (now - (peer.dialled || 0) < 400) return;
+      peer.dialled = now;
+      const id = callId(msg.peer);
+      if (!id) return;
+      // One identity per room, so nobody can shadow another participant's tile.
+      // Answered rather than dropped: a browser waits for the roster to confirm
+      // its own seat and would otherwise sit there with nothing to show.
+      for (const other of this.peers.values()) {
+        if (other !== peer && other.call && other.call.peer === id) {
+          return this.send(peer, {op:'notice', text:'That voice chat identity is already in use.'});
+        }
+      }
+      const cam = msg.cam === true;
+      if (peer.call) {
+        if (peer.call.peer === id && peer.call.cam === cam) return;
+        peer.call = { peer: id, cam };
+        return this.calls();
+      }
+      if (this.seated() >= CALL_SEATS) {
+        return this.send(peer, {op:'notice', text:'Voice chat is full ('+CALL_SEATS+' of '+CALL_SEATS+').'});
+      }
+      peer.call = { peer: id, cam };
+      return this.calls();
+    }
     if (peer !== this.host) return reject('Only the host controls playback');
     if (msg.op==='remove') {
       const target=[...this.peers.values()].find(p=>p.joined && p!==peer && p.id===msg.id);
@@ -250,6 +314,8 @@ class PartyRoom {
       this.broadcast({ op: 'pause', state, rev: ++this.rev });
     }
     if (peer.joined) this.presence();
+    // Tell the others to tear the tile down instead of waiting for an ICE timeout.
+    if (peer.joined && peer.call) this.calls();
     if (!this.media && !this.peers.size) this.end('Empty room');
   }
 
@@ -279,4 +345,4 @@ class PartyRoom {
     this.dispose();
   }
 }
-module.exports = { PartyRoom, allowParty };
+module.exports = { PartyRoom, allowParty, CALL_SEATS };

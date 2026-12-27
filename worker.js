@@ -3148,6 +3148,19 @@ export default {
       return handleReviews(request, env, url);
     }
 
+    // Voice and video signalling is a Node-only endpoint: PeerJS keeps every
+    // connected identity in process memory, which a Durable Object per room
+    // cannot provide. Answer plainly so the browser reports voice chat as
+    // unavailable at once instead of retrying a socket that will never open.
+    // The page probes /api/party-ice first and disables the control on 501.
+    // Rooms, chat and playback sync are unaffected.
+    if (url.pathname.startsWith('/api/party-peer/') || url.pathname === '/api/party-ice') {
+      return new Response(JSON.stringify({ enabled: false,
+        error: 'Voice chat needs the Node backend. Playback sync and chat are unaffected.' }),
+        { status:501, headers: { 'content-type':'application/json; charset=utf-8',
+          'cache-control':'no-store' } });
+    }
+
     if (url.pathname === '/api/watch-party' || url.pathname === '/api/party-io/') {
       const id = request.headers.get('Sec-WebSocket-Protocol');
       if (request.method !== 'GET' || request.headers.get('Upgrade')?.toLowerCase() !== 'websocket' ||

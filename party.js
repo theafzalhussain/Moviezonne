@@ -6,6 +6,7 @@
     {type:launch[1], id:+launch[2], season:+launch[3], episode:+launch[4]} : null;
   const preset=!!media;
   let creating = preset || !location.hash.startsWith('#join='), room, storage, key, url, host, attempts=0;
+  let call = null;
   function parseCode(input) {
     let value=input.trim();
     if (value.includes('#join=')) value=value.split('#join=').pop();
@@ -862,11 +863,22 @@
     history.replaceState(null,'',url);
     displayed = true;
     useEmbed();
+    // Voice and video are optional and entirely self-contained: if the module
+    // or the browser cannot support them the room behaves exactly as before.
+    if (window.PartyCall) {
+      call = window.PartyCall({
+        send: packet => sync.send(packet),
+        notice,
+        system: (text, icon) => system(text, icon, true),
+        self: () => sync.id
+      });
+    }
   }
 
   function finish(text) {
     clearTyping();
     resetPlayer();
+    if (call) { call.destroy(); call=null; }
     try { sessionStorage.removeItem(storage); } catch {}
     $('room').hidden = true;
     $('lobby').hidden = false;
@@ -891,10 +903,12 @@
     }
     if (msg.op==='notice') return notice(msg.text);
     if (msg.op==='typing') return typing(msg);
+    if (msg.op==='call') return call?.roster(msg);
     if (msg.op==='chat') clearTypist(msg.id);
     if (msg.op==='chat' || msg.op==='reaction') return addMessage(msg);
     if (msg.op === 'offline') {
       clearTyping();
+      call?.ready(false);
       if (displayed) {
         status('Reconnecting to the room…');
         if (!dropped) system('Connection lost. Reconnecting…','📡');
@@ -924,6 +938,9 @@
         roomPlayer(msg.state.source);
         updatePlayback(true);
       }
+      // A reconnect hands out a new seat number, so the call identity has to be
+      // republished before anyone can ring this tab again.
+      call?.ready(true);
     } else if (msg.op==='source') {
       if (sourceName(msg.state.source)) system([host?'You switched to ':'Host switched to ',bold(sourceName(msg.state.source))],'📺',host);
       roomPlayer(msg.state.source);
@@ -1128,6 +1145,6 @@
     sync.leave();
     finish(host ? 'You ended the party.' : 'You left the room.');
   };
-  window.addEventListener('pagehide', () => { if (sync) sync.stop(); });
+  window.addEventListener('pagehide', () => { if (call) call.destroy(); if (sync) sync.stop(); });
   window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
 })();
